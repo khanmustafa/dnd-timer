@@ -5,13 +5,20 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationId>com.khans.dndtimer</ApplicationId>
-    <ApplicationTitle>DND Timer</ApplicationTitle>
-    <ApplicationVersion>7</ApplicationVersion>
-    <ApplicationDisplayVersion>2.3</ApplicationDisplayVersion>
+    <ApplicationTitle>QuietMode</ApplicationTitle>
+    <ApplicationVersion>32</ApplicationVersion>
+    <ApplicationDisplayVersion>5.0</ApplicationDisplayVersion>
     <SupportedOSPlatformVersion>23</SupportedOSPlatformVersion>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <!-- Release APKs target modern physical phones; use a normal Debug build for x64 emulators. -->
+    <RuntimeIdentifier>android-arm64</RuntimeIdentifier>
+    <PublishTrimmed>true</PublishTrimmed>
+    <RunAOTCompilation>false</RunAOTCompilation>
+  </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Xamarin.Android.Google.BillingClient" Version="8.3.0.2" />
     <PackageReference Include="Xamarin.Google.Android.Material" Version="1.14.0.6" />
   </ItemGroup>
 </Project>

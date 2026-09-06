@@ -1,21 +1,33 @@
 using Android.App;
 using Android.Content;
+using Android.Media;
 using Android.OS;
+using AudioStream = Android.Media.Stream;
 
 namespace DndTimer;
+
+public enum QuietMode
+{
+    DoNotDisturb = 0,
+    Silent = 1
+}
 
 public static class DndScheduler
 {
     const string PreferencesName = "dnd_timer_state";
     const string EndTimeKey = "end_time_unix_ms";
     const string PreviousFilterKey = "previous_filter";
+    const string PreviousRingerModeKey = "previous_ringer_mode";
+    const string PreviousRingMutedKey = "previous_ring_muted";
+    const string PreviousNotificationMutedKey = "previous_notification_muted";
+    const string ActiveModeKey = "active_mode";
     const string ActiveTitleKey = "active_title";
     const int AlarmRequestCode = 2401;
     const int CancelRequestCode = 2402;
     internal const int NotificationId = 2403;
     const string NotificationChannelId = "active_dnd_timer";
 
-    public static bool Start(Context context, int minutes, string? title = null)
+    public static bool Start(Context context, int minutes, string? title = null, QuietMode mode = QuietMode.DoNotDisturb)
     {
         var manager = (NotificationManager)context.GetSystemService(Context.NotificationService)!;
         if (!manager.IsNotificationPolicyAccessGranted)
@@ -28,18 +40,38 @@ public static class DndScheduler
         var previousEnd = preferences.GetLong(EndTimeKey, 0);
         var requestedEnd = DateTimeOffset.UtcNow.AddMinutes(minutes).ToUnixTimeMilliseconds();
         var alreadyActive = previousEnd > now;
+        var previousMode = (QuietMode)preferences.GetInt(ActiveModeKey, (int)QuietMode.DoNotDisturb);
+        if (alreadyActive && previousMode != mode)
+        {
+            Cancel(context, restoreDnd: true);
+            preferences = context.GetSharedPreferences(PreferencesName, FileCreationMode.Private)!;
+            previousEnd = 0;
+            alreadyActive = false;
+        }
         if (!alreadyActive) Cancel(context, restoreDnd: false);
 
         preferences = context.GetSharedPreferences(PreferencesName, FileCreationMode.Private)!;
         var editor = preferences.Edit()!;
-        if (!alreadyActive) editor.PutInt(PreviousFilterKey, (int)manager.CurrentInterruptionFilter);
+        if (!alreadyActive)
+        {
+            editor.PutInt(PreviousFilterKey, (int)manager.CurrentInterruptionFilter);
+            var audio = (AudioManager)context.GetSystemService(Context.AudioService)!;
+            editor.PutInt(PreviousRingerModeKey, (int)audio.RingerMode);
+            editor.PutBoolean(PreviousRingMutedKey, audio.IsStreamMute(AudioStream.Ring));
+            editor.PutBoolean(PreviousNotificationMutedKey, audio.IsStreamMute(AudioStream.Notification));
+        }
+        editor.PutInt(ActiveModeKey, (int)mode);
         var effectiveEnd = Math.Max(previousEnd, requestedEnd);
         editor.PutLong(EndTimeKey, effectiveEnd);
         if (!string.IsNullOrWhiteSpace(title) && requestedEnd >= previousEnd) editor.PutString(ActiveTitleKey, title);
         else if (!alreadyActive) editor.PutString(ActiveTitleKey, "Quiet time");
         editor.Apply();
 
-        manager.SetInterruptionFilter(InterruptionFilter.None);
+        if (!ApplyMode(context, mode))
+        {
+            Cancel(context, restoreDnd: true);
+            return false;
+        }
         Schedule(context, TimeSpan.FromMilliseconds(effectiveEnd - now));
         StartCountdownService(context);
         return true;
@@ -66,9 +98,17 @@ public static class DndScheduler
                     : (InterruptionFilter)preferences.GetInt(PreviousFilterKey, (int)InterruptionFilter.All);
                 manager.SetInterruptionFilter(filter);
             }
+            var audio = (AudioManager)context.GetSystemService(Context.AudioService)!;
+            if (!preferences.GetBoolean(PreviousRingMutedKey, false))
+                audio.AdjustStreamVolume(AudioStream.Ring, Adjust.Unmute, VolumeNotificationFlags.RemoveSoundAndVibrate);
+            if (!preferences.GetBoolean(PreviousNotificationMutedKey, false))
+                audio.AdjustStreamVolume(AudioStream.Notification, Adjust.Unmute, VolumeNotificationFlags.RemoveSoundAndVibrate);
+            audio.RingerMode = (RingerMode)preferences.GetInt(PreviousRingerModeKey, (int)RingerMode.Normal);
         }
 
-        preferences.Edit()!.Remove(EndTimeKey)!.Remove(PreviousFilterKey)!.Remove(ActiveTitleKey)!.Apply();
+        preferences.Edit()!.Remove(EndTimeKey)!.Remove(PreviousFilterKey)!.Remove(PreviousRingerModeKey)!
+            .Remove(PreviousRingMutedKey)!.Remove(PreviousNotificationMutedKey)!
+            .Remove(ActiveModeKey)!.Remove(ActiveTitleKey)!.Apply();
     }
 
     public static long GetRemainingMilliseconds(Context context)
@@ -78,15 +118,44 @@ public static class DndScheduler
         return Math.Max(0, end - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
     }
 
+    public static QuietMode GetActiveMode(Context context) => (QuietMode)context
+        .GetSharedPreferences(PreferencesName, FileCreationMode.Private)!
+        .GetInt(ActiveModeKey, (int)QuietMode.DoNotDisturb);
+
     public static void ResumeAfterBoot(Context context)
     {
         var remaining = GetRemainingMilliseconds(context);
         if (remaining <= 0) Cancel(context, restoreDnd: true);
         else
         {
+            ApplyMode(context, GetActiveMode(context));
             var delay = TimeSpan.FromMilliseconds(remaining);
             Schedule(context, delay);
             StartCountdownService(context);
+        }
+    }
+
+    static bool ApplyMode(Context context, QuietMode mode)
+    {
+        try
+        {
+            if (mode == QuietMode.Silent)
+            {
+                // Android couples RINGER_MODE_SILENT to DND on some devices. Vibrate
+                // changes the visible phone sound mode without enabling DND or muting alarms.
+                var audio = (AudioManager)context.GetSystemService(Context.AudioService)!;
+                audio.RingerMode = RingerMode.Vibrate;
+                ((NotificationManager)context.GetSystemService(Context.NotificationService)!)
+                    .SetInterruptionFilter(InterruptionFilter.All);
+            }
+            else
+                ((NotificationManager)context.GetSystemService(Context.NotificationService)!).SetInterruptionFilter(InterruptionFilter.None);
+            return true;
+        }
+        catch (Exception exception)
+        {
+            Android.Util.Log.Error("DndTimer", $"Could not activate {mode}: {exception}");
+            return false;
         }
     }
 
@@ -119,14 +188,16 @@ public static class DndScheduler
         var manager = (NotificationManager)context.GetSystemService(Context.NotificationService)!;
         var activeTitle = context.GetSharedPreferences(PreferencesName, FileCreationMode.Private)!
             .GetString(ActiveTitleKey, "Quiet time") ?? "Quiet time";
+        var activeMode = GetActiveMode(context);
+        var modeName = activeMode == QuietMode.Silent ? "Silent" : "DND";
         if (Build.VERSION.SdkInt >= BuildVersionCodes.O)
         {
             var channel = new NotificationChannel(
                 NotificationChannelId,
-                "Active DND timer",
+                "Active quiet timer",
                 NotificationImportance.Low)
             {
-                Description = "Shows the remaining Do Not Disturb time"
+                Description = "Shows the remaining quiet-mode time"
             };
             channel.SetSound(null, null);
             manager.CreateNotificationChannel(channel);
@@ -148,14 +219,14 @@ public static class DndScheduler
 
         builder
             .SetSmallIcon(Android.Resource.Drawable.IcDialogInfo)
-            .SetContentTitle($"{activeTitle} · DND active")
+            .SetContentTitle($"{activeTitle} · {modeName} active")
             .SetContentText("Time remaining")
             .SetContentIntent(openPendingIntent)
             .SetOngoing(true)
             .SetOnlyAlertOnce(true)
             .SetWhen(endTime)
             .SetUsesChronometer(true)
-            .AddAction(Android.Resource.Drawable.IcMenuCloseClearCancel, "Cancel DND", cancelPendingIntent);
+            .AddAction(Android.Resource.Drawable.IcMenuCloseClearCancel, $"Stop {modeName}", cancelPendingIntent);
 
         if (Build.VERSION.SdkInt >= BuildVersionCodes.N)
             builder.SetChronometerCountDown(true);
@@ -167,7 +238,7 @@ public static class DndScheduler
 [Service(Enabled = true, Exported = false,
     ForegroundServiceType = Android.Content.PM.ForegroundService.TypeSpecialUse)]
 [MetaData(Android.Content.PM.PackageManager.PropertySpecialUseFgsSubtype,
-    Value = "Keeps a user-started DND countdown reliable and restores sound at expiry")]
+    Value = "Keeps a user-started quiet-mode countdown reliable and restores sound at expiry")]
 public sealed class DndCountdownService : Service
 {
     readonly Handler _handler = new(Looper.MainLooper!);

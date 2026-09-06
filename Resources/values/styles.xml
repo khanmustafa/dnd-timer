@@ -9,4 +9,18 @@
     <item name="colorSecondary">#625B71</item>
     <item name="colorTertiary">#386A20</item>
   </style>
+  <style name="LightTimeWheel" parent="android:style/Theme.Material.Light">
+    <item name="android:fontFamily">sans</item>
+    <item name="android:textColorPrimary">#FF000000</item>
+    <item name="android:colorAccent">#6750A4</item>
+    <item name="android:colorBackground">#F4EFF7</item>
+    <item name="android:windowBackground">#F4EFF7</item>
+  </style>
+  <style name="DarkTimeWheel" parent="android:style/Theme.Material">
+    <item name="android:fontFamily">sans</item>
+    <item name="android:textColorPrimary">#FFFFFFFF</item>
+    <item name="android:colorAccent">#CDBDFF</item>
+    <item name="android:colorBackground">#2A2730</item>
+    <item name="android:windowBackground">#2A2730</item>
+  </style>
 </resources>

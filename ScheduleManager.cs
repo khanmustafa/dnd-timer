@@ -9,11 +9,15 @@ namespace DndTimer;
 
 public sealed class DndSchedule
 {
+    public const int EveryDay = 0b1111111;
     public int Id { get; set; }
     public string Title { get; set; } = "Quiet time";
     public int Hour { get; set; }
     public int Minute { get; set; }
     public int DurationMinutes { get; set; } = 30;
+    public QuietMode Mode { get; set; } = QuietMode.DoNotDisturb;
+    // Sunday is bit 0, Monday bit 1, ... Saturday bit 6.
+    public int DaysMask { get; set; } = EveryDay;
     public bool Enabled { get; set; } = true;
 }
 
@@ -90,8 +94,19 @@ public static class ScheduleManager
     public static DateTime GetNextOccurrence(DndSchedule schedule)
     {
         var now = DateTime.Now;
-        var next = new DateTime(now.Year, now.Month, now.Day, schedule.Hour, schedule.Minute, 0);
-        return next <= now.AddSeconds(2) ? next.AddDays(1) : next;
+        var daysMask = schedule.DaysMask == 0 ? DndSchedule.EveryDay : schedule.DaysMask;
+        for (var daysAhead = 0; daysAhead <= 7; daysAhead++)
+        {
+            var date = now.Date.AddDays(daysAhead);
+            var dayBit = 1 << (int)date.DayOfWeek;
+            if ((daysMask & dayBit) == 0) continue;
+            var candidate = date.AddHours(schedule.Hour).AddMinutes(schedule.Minute);
+            if (candidate > now.AddSeconds(2)) return candidate;
+        }
+
+        // At least one weekday is always selected by the editor. This fallback also
+        // keeps malformed legacy data safe instead of silently dropping its alarm.
+        return now.Date.AddDays(1).AddHours(schedule.Hour).AddMinutes(schedule.Minute);
     }
 
     public static bool HasDndAccess(Context context) =>
@@ -144,8 +159,8 @@ public sealed class ScheduleTriggerReceiver : BroadcastReceiver
                 Log.Warn("DndTimer", $"Schedule '{schedule.Title}' skipped because background setup is incomplete.");
                 return;
             }
-            if (!DndScheduler.Start(context, schedule.DurationMinutes, schedule.Title))
-                Log.Warn("DndTimer", $"Schedule '{schedule.Title}' could not activate DND.");
+            if (!DndScheduler.Start(context, schedule.DurationMinutes, schedule.Title, schedule.Mode))
+                Log.Warn("DndTimer", $"Schedule '{schedule.Title}' could not activate {schedule.Mode}.");
         }
         catch (Exception exception)
         {
