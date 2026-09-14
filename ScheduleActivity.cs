@@ -299,15 +299,18 @@ public sealed class ScheduleActivity : AppCompatActivity
         var save = FilledButton("Save schedule"); save.Click += (_, _) =>
         {
             var enteredHour = hourPicker.Value;
-            if (hourInput is not null && (!int.TryParse(hourInput.Text, out enteredHour) || enteredHour is < 1 or > 12))
+            if (hourInput?.HasFocus == true && (!int.TryParse(hourInput.Text, out enteredHour) || enteredHour is < 1 or > 12))
             {
                 Toast.MakeText(this, "Enter an hour from 1 to 12", ToastLength.Short)?.Show(); hourInput?.RequestFocus(); return;
             }
             var enteredMinute = minutePicker.Value;
-            if (minuteInput is not null && (!int.TryParse(minuteInput.Text, out enteredMinute) || enteredMinute is < 0 or > 59))
+            if (minuteInput?.HasFocus == true && (!int.TryParse(minuteInput.Text, out enteredMinute) || enteredMinute is < 0 or > 59))
             {
                 Toast.MakeText(this, "Enter minutes from 00 to 59", ToastLength.Short)?.Show(); minuteInput?.RequestFocus(); return;
             }
+            hourPicker.Value = enteredHour; minutePicker.Value = enteredMinute;
+            hourInput?.ClearFocus(); minuteInput?.ClearFocus();
+            enteredHour = hourPicker.Value; enteredMinute = minutePicker.Value;
             if (!DurationText.TryParse(durationInput.Text, out var enteredDuration) || enteredDuration is < 1 or > 1440)
             {
                 durationInputLayout.Error = "Enter up to 24h, for example 1h 30m"; durationInput.RequestFocus(); return;

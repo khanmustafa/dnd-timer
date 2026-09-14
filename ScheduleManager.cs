@@ -26,6 +26,7 @@ public static class ScheduleManager
     const string PreferencesName = "dnd_schedules";
     const string SchedulesKey = "items";
     const string NextIdKey = "next_id";
+    const string ExpectedTriggerKey = "expected_trigger_ms";
     const int RequestCodeBase = 5000;
 
     public static List<DndSchedule> Load(Context context)
@@ -82,7 +83,7 @@ public static class ScheduleManager
         var next = GetNextOccurrence(schedule);
         var triggerAt = new DateTimeOffset(next).ToUnixTimeMilliseconds();
         var alarmManager = (AlarmManager)context.GetSystemService(Context.AlarmService)!;
-        var pendingIntent = CreatePendingIntent(context, schedule.Id);
+        var pendingIntent = CreatePendingIntent(context, schedule.Id, triggerAt);
         if (Build.VERSION.SdkInt < BuildVersionCodes.S || alarmManager.CanScheduleExactAlarms())
             alarmManager.SetExactAndAllowWhileIdle(AlarmType.RtcWakeup, triggerAt, pendingIntent);
         else
@@ -132,15 +133,30 @@ public static class ScheduleManager
     static void CancelAlarm(Context context, int id)
     {
         var manager = (AlarmManager)context.GetSystemService(Context.AlarmService)!;
-        manager.Cancel(CreatePendingIntent(context, id));
+        manager.Cancel(CreatePendingIntent(context, id, 0));
     }
 
-    static PendingIntent CreatePendingIntent(Context context, int id)
+    static PendingIntent CreatePendingIntent(Context context, int id, long expectedTrigger)
     {
         var intent = new Intent(context, typeof(ScheduleTriggerReceiver));
         intent.PutExtra("schedule_id", id);
+        intent.PutExtra(ExpectedTriggerKey, expectedTrigger);
         return PendingIntent.GetBroadcast(context, RequestCodeBase + id, intent,
             PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable)!;
+    }
+
+    internal static bool IsDue(Intent? intent, DndSchedule schedule)
+    {
+        var now = DateTimeOffset.Now;
+        var expectedTrigger = intent?.GetLongExtra(ExpectedTriggerKey, 0) ?? 0;
+        if (expectedTrigger > 0)
+            return now.ToUnixTimeMilliseconds() >= expectedTrigger;
+
+        // Compatibility guard for an alarm created by an older app version.
+        var daysMask = schedule.DaysMask == 0 ? DndSchedule.EveryDay : schedule.DaysMask;
+        var daySelected = (daysMask & (1 << (int)now.DayOfWeek)) != 0;
+        var scheduledToday = now.Date.AddHours(schedule.Hour).AddMinutes(schedule.Minute);
+        return daySelected && now.LocalDateTime >= scheduledToday;
     }
 }
 
@@ -154,6 +170,11 @@ public sealed class ScheduleTriggerReceiver : BroadcastReceiver
         if (schedule is null || !schedule.Enabled) return;
         try
         {
+            if (!ScheduleManager.IsDue(intent, schedule))
+            {
+                Log.Warn("DndTimer", $"Early schedule delivery rejected for '{schedule.Title}' at {DateTimeOffset.Now:O}.");
+                return;
+            }
             if (!ScheduleManager.IsBackgroundReady(context))
             {
                 Log.Warn("DndTimer", $"Schedule '{schedule.Title}' skipped because background setup is incomplete.");
