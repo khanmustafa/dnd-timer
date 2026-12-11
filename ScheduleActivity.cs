@@ -25,6 +25,9 @@ public sealed class ScheduleActivity : AppCompatActivity
     LinearLayout _list = null!, _setupBanner = null!, _setupItems = null!;
     TextView _count = null!;
     ExtendedFloatingActionButton _fab = null!;
+    readonly Handler _handler = new(Looper.MainLooper!);
+    Action? _ticker;
+    string _lastState = "";
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -74,7 +77,18 @@ public sealed class ScheduleActivity : AppCompatActivity
 
         root.AddView(K.BottomNav(UiKit.NavSchedules, id => { if (id == UiKit.NavTimer) BackToTimer(); }), new LinearLayout.LayoutParams(-1, -2));
         SetContentView(root);
+        // Keep "starts in…" and "On now" current while the screen is open.
+        _ticker = () => { RefreshIfChanged(); _handler.PostDelayed(_ticker!, 5000); };
     }
+
+    void RefreshIfChanged()
+    {
+        var active = DndScheduler.GetRemainingMilliseconds(this) > 0;
+        var state = $"{active}|{DateTime.Now:yyyyMMddHHmm}";
+        if (state != _lastState) Rebuild();
+    }
+
+    protected override void OnPause() { _handler.RemoveCallbacks(_ticker!); base.OnPause(); }
 
     void BackToTimer()
     {
@@ -89,6 +103,7 @@ public sealed class ScheduleActivity : AppCompatActivity
         base.OnResume();
         ScheduleManager.RescheduleAll(this);
         RefreshReadiness(); Rebuild();
+        _handler.RemoveCallbacks(_ticker!); _handler.PostDelayed(_ticker!, 5000);
     }
 
     void RefreshReadiness()
@@ -129,6 +144,7 @@ public sealed class ScheduleActivity : AppCompatActivity
 
     void Rebuild()
     {
+        _lastState = $"{DndScheduler.GetRemainingMilliseconds(this) > 0}|{DateTime.Now:yyyyMMddHHmm}";
         _list.RemoveAllViews();
         var items = ScheduleManager.Load(this).OrderBy(x => x.Hour).ThenBy(x => x.Minute).ToList();
         _count.Text = items.Count == 0 ? "Quiet time that runs by itself" : $"{items.Count(x => x.Enabled)} on · {items.Count} of 10";

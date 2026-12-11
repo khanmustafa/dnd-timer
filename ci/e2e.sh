@@ -129,7 +129,8 @@ if [ -z "$ON" ]; then fail "Schedule never activated"; else
   D=$(( ON - TS )); info "Activated at $ON, $D s after planned start"
   if [ $D -ge 0 ] && [ $D -le 15 ]; then pass "Schedule activates on time (+${D}s, never early)"; else fail "Schedule activation off by ${D}s"; fi
 fi
-shot 11-schedules-active
+sleep 6; shot 11-schedules-active
+expect "On now" "Schedules screen shows the running schedule as On now"
 OFF=""; for i in $(seq 1 200); do if [ "$(zen)" = "0" ]; then OFF=$(now); break; fi; sleep 1; done
 if [ -z "$OFF" ]; then fail "Scheduled session never ended"; else
   D=$(( OFF - TS - 120 )); [ $D -ge -2 ] && [ $D -le 15 ] && pass "Scheduled session ends on time (${D}s)" || fail "Scheduled session end off by ${D}s"
