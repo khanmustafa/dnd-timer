@@ -10,7 +10,16 @@ pass() { echo "PASS  $*" | tee -a "$REPORT"; }
 fail() { echo "FAIL  $*" | tee -a "$REPORT"; FAILS=$((FAILS+1)); }
 info() { echo "INFO  $*" | tee -a "$REPORT"; }
 shot() { sleep 1; adb exec-out screencap -p > "$OUT/$1.png"; }
-dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb exec-out cat /sdcard/ui.xml > "$OUT/ui.xml"; }
+raw_dump() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; adb exec-out cat /sdcard/ui.xml > "$OUT/ui.xml"; }
+# Every screen read first closes emulator "<app> isn't responding" popups (the slow CI launcher), which are not QuietMode's.
+dump() {
+  raw_dump
+  for i in 1 2 3; do
+    grep -q "isn't responding" "$OUT/ui.xml" || return 0
+    echo "INFO  closed emulator popup: $(grep -o '[A-Za-z ]*isn.t responding' "$OUT/ui.xml" | head -1)" >> "$REPORT"
+    xy=$($UI "$OUT/ui.xml" find "Wait") && adb shell input tap $xy; sleep 2; raw_dump
+  done
+}
 has()  { dump; $UI "$OUT/ui.xml" texts | grep -qF -- "$1"; }
 tap()  { dump; local xy; xy=$($UI "$OUT/ui.xml" find "$1") || { fail "could not find '$1' on screen"; return 1; }; adb shell input tap $xy; sleep 1; }
 zen()  { adb shell settings get global zen_mode | tr -d '\r'; }
@@ -26,6 +35,7 @@ adb root >/dev/null 2>&1; sleep 3; adb wait-for-device
 adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
+adb shell settings put secure anr_show_background 0
 adb install -r "$APK" >/dev/null && pass "APK installs" || { fail "APK install"; exit 1; }
 adb shell cmd notification allow_dnd $PKG
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
