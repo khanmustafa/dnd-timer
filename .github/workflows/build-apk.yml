@@ -18,10 +18,16 @@ jobs:
         with:
           dotnet-version: 9.0.x
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 17
+
+      - name: Use the .NET 9 SDK (the runner also has newer SDKs)
+        run: |
+          V=$(dotnet --list-sdks | grep '^9\.' | tail -n 1 | cut -d' ' -f1)
+          echo "{\"sdk\":{\"version\":\"$V\",\"rollForward\":\"latestFeature\"}}" > global.json
+          cat global.json && dotnet --version
 
       - name: Install .NET Android workload
         run: dotnet workload install android
@@ -52,7 +58,7 @@ jobs:
           if [ "${{ steps.signing.outputs.enabled }}" = "true" ]; then
             EXTRA="-p:AndroidKeyStore=true -p:AndroidSigningKeyStore=$RUNNER_TEMP/release.keystore -p:AndroidSigningStorePass=env:KEYSTORE_PASSWORD -p:AndroidSigningKeyAlias=$KEY_ALIAS -p:AndroidSigningKeyPass=env:KEY_PASSWORD"
           fi
-          dotnet publish ./DndTimer.csproj -c Release -f net9.0-android -p:AndroidSdkDirectory="$ANDROID_SDK_ROOT" $EXTRA
+          dotnet publish ./DndTimer.csproj -c Release -f net9.0-android -p:AndroidSdkDirectory="$ANDROID_SDK_ROOT" -p:CheckEolWorkloads=false $EXTRA
           APK=$(find bin/Release -name '*-Signed.apk' | head -n 1)
           cp "$APK" "QuietMode-${GITHUB_REF_NAME}-${GITHUB_RUN_NUMBER}.apk"
 
