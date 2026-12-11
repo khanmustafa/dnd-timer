@@ -57,7 +57,11 @@ dismiss_system_dialogs() {
   done
   adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1
 }
-sleep 20; dismiss_system_dialogs
+sleep 20
+# The CI emulator's launcher keeps freezing ("Pixel Launcher isn't responding") and its popups steal taps.
+# QuietMode does not need a home screen for these tests, so switch the launcher off.
+for L in com.google.android.apps.nexuslauncher com.android.launcher3; do adb shell pm disable-user --user 0 $L >/dev/null 2>&1; done
+sleep 3; dismiss_system_dialogs
 
 # ---- Timer screen ----
 adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 4
