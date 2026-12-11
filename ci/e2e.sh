@@ -176,6 +176,6 @@ Z=$(zen); [ "$Z" != "0" ] && pass "Clock change leaves manual DND alone" || fail
 adb shell cmd notification set_dnd off
 
 adb logcat -d -s DndTimer:* AndroidRuntime:E > "$OUT/logcat.txt"
-grep -q "FATAL EXCEPTION" "$OUT/logcat.txt" && fail "App crashed (see logcat.txt)" || pass "No crashes in logcat"
+if grep -A1 "FATAL EXCEPTION" "$OUT/logcat.txt" | grep -q "Process: $PKG"; then fail "QuietMode crashed (see logcat.txt)"; else pass "No QuietMode crashes in logcat"; fi
 echo "FAILURES: $FAILS" | tee -a "$REPORT"
 exit $FAILS
