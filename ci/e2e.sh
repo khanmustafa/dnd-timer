@@ -37,8 +37,21 @@ adb shell cmd notification set_dnd off; sleep 1
 info "start state: ringer=$(ringer) zen=$(zen)"
 adb logcat -c
 
+# Let the freshly booted emulator settle and clear any system "isn't responding" popups.
+dismiss_system_dialogs() {
+  for i in 1 2 3; do
+    dump
+    if $UI "$OUT/ui.xml" texts | grep -q "isn't responding"; then
+      xy=$($UI "$OUT/ui.xml" find "Wait") && adb shell input tap $xy; sleep 2
+    else break; fi
+  done
+  adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1
+}
+sleep 20; dismiss_system_dialogs
+
 # ---- Timer screen ----
 adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 4
+dismiss_system_dialogs; has "QuietMode" || { adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 4; }
 shot 01-timer-light
 expect "Do Not Disturb for" "Timer screen opens with headline"
 shown "30m" && pass "Default duration is 30m" || fail "Default duration not 30m"
