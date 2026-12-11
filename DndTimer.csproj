@@ -6,8 +6,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <ApplicationId>com.khans.dndtimer</ApplicationId>
     <ApplicationTitle>QuietMode</ApplicationTitle>
-    <ApplicationVersion>34</ApplicationVersion>
-    <ApplicationDisplayVersion>5.2</ApplicationDisplayVersion>
+    <ApplicationVersion>35</ApplicationVersion>
+    <ApplicationDisplayVersion>5.3</ApplicationDisplayVersion>
     <SupportedOSPlatformVersion>23</SupportedOSPlatformVersion>
     <AndroidPackageFormats>apk</AndroidPackageFormats>
   </PropertyGroup>
