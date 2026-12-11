@@ -74,8 +74,10 @@ public sealed class MainActivity : AppCompatActivity
         _value = K.Text("30m", 52, P.OnSurface); _value.Gravity = GravityFlags.Center; _value.SetSingleLine(true);
         _caption = K.Text("", 15, P.OnSurfaceVariant); _caption.Gravity = GravityFlags.Center;
         _hint = K.Text("Tap to type", 12, P.Primary, UiKit.Medium); _hint.Gravity = GravityFlags.Center;
-        center.AddView(_headline); center.AddView(_value); center.AddView(_caption);
-        center.AddView(_hint, new LinearLayout.LayoutParams(-2, -2) { Gravity = GravityFlags.CenterHorizontal, TopMargin = K.Dp(6) });
+        // Each line sizes to its own text and is centred; sharing one width cut the text off.
+        LinearLayout.LayoutParams Line(int topMargin = 0) => new(-2, -2) { Gravity = GravityFlags.CenterHorizontal, TopMargin = topMargin };
+        center.AddView(_headline, Line()); center.AddView(_value, Line()); center.AddView(_caption, Line());
+        center.AddView(_hint, Line(K.Dp(6)));
         center.Click += (_, _) => { if (DndScheduler.GetRemainingMilliseconds(this) <= 0) ShowTypeDialog(); };
         dialFrame.AddView(center, new FrameLayout.LayoutParams(-2, -2) { Gravity = GravityFlags.Center });
         root.AddView(dialFrame, new LinearLayout.LayoutParams(-1, 0, 1) { LeftMargin = K.Dp(28), RightMargin = K.Dp(28), TopMargin = K.Dp(12), BottomMargin = K.Dp(8) });
