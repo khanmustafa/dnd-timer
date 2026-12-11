@@ -30,7 +30,12 @@ adb install -r "$APK" >/dev/null && pass "APK installs" || { fail "APK install";
 adb shell cmd notification allow_dnd $PKG
 adb shell pm grant $PKG android.permission.POST_NOTIFICATIONS 2>/dev/null
 adb shell appops set $PKG SCHEDULE_EXACT_ALARM allow
-adb shell cmd notification set_dnd off; adb logcat -c
+adb shell cmd notification set_dnd off
+# The emulator boots with the ringer on silent; a real phone is normally on ring. Raise ring volume.
+for i in 1 2 3 4 5 6; do adb shell input keyevent 24; sleep 0.3; done
+adb shell cmd notification set_dnd off; sleep 1
+info "start state: ringer=$(ringer) zen=$(zen)"
+adb logcat -c
 
 # ---- Timer screen ----
 adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1; sleep 4
@@ -104,6 +109,7 @@ tap "Save"; sleep 2; shot 10-schedules-list
 expect "E2E · Do Not Disturb" "Schedule saved and listed"
 expect "until" "Card shows end time"
 
+[ "$(zen)" = "0" ] || { fail "Precondition: DND already on before schedule (zen=$(zen))"; adb shell cmd notification set_dnd off; }
 info "Waiting for schedule (device now $(now), due $TS)"
 ON=""; for i in $(seq 1 240); do if [ "$(zen)" != "0" ]; then ON=$(now); break; fi; sleep 1; done
 if [ -z "$ON" ]; then fail "Schedule never activated"; else
@@ -119,6 +125,7 @@ fi
 # ---- Early alarm delivery (simulated, needs root) ----
 RCV=$("$AAPT" dump xmltree "$APK" AndroidManifest.xml 2>/dev/null | grep -oE '"[^"]*ScheduleTriggerReceiver"' | tr -d '"' | head -1)
 if [ -n "$RCV" ] && adb shell id | grep -q "uid=0"; then
+  [ "$(zen)" = "0" ] || adb shell cmd notification set_dnd off
   DUE=$(( ($(now) + 90) * 1000 ))
   adb shell am broadcast -n "$PKG/$RCV" --ei schedule_id 1 --el expected_trigger_ms $DUE >/dev/null
   sleep 5

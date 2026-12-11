@@ -187,25 +187,29 @@ public sealed class UiKit(Activity activity, Palette palette)
     {
         var group = Row(); group.Background = Rounded(Color.Transparent, 24, P.OutlineVariant);
         group.SetPadding(Dp(1), Dp(1), Dp(1), Dp(1));
-        var segments = new List<TextView>();
+        var segments = new List<(LinearLayout Box, ImageView Icon, TextView Label)>();
         void Apply(int index)
         {
             for (var i = 0; i < segments.Count; i++)
             {
-                var on = i == index; var s = segments[i];
+                var on = i == index; var (box, icon, label) = segments[i];
                 var fg = on ? P.OnSecondaryContainer : P.OnSurface;
-                s.Background = on ? Rounded(P.SecondaryContainer, 23) : Rounded(Color.Transparent, 23);
-                s.SetTextColor(fg); StartIcon(s, on ? Resource.Drawable.ic_check : items[i].Icon, fg);
-                s.ContentDescription = $"{items[i].Label}, {(on ? "selected" : "not selected")}";
+                box.Background = on ? Rounded(P.SecondaryContainer, 23) : Rounded(Color.Transparent, 23);
+                label.SetTextColor(fg); icon.SetImageDrawable(Icon(on ? Resource.Drawable.ic_check : items[i].Icon, fg));
+                box.ContentDescription = $"{items[i].Label}, {(on ? "selected" : "not selected")}";
             }
         }
         for (var i = 0; i < items.Length; i++)
         {
             var index = i;
-            var s = Text(items[i].Label, 14, P.OnSurface, Medium);
-            s.Gravity = GravityFlags.Center; s.Clickable = true; s.Focusable = true; s.SetSingleLine(true);
-            s.Click += (_, _) => { Apply(index); onChange(index); };
-            segments.Add(s); group.AddView(s, new LinearLayout.LayoutParams(0, -1, 1));
+            // Icon and label sit together in the middle of each segment.
+            var box = Row(); box.SetGravity(GravityFlags.Center); box.Clickable = true; box.Focusable = true;
+            var icon = new ImageView(activity);
+            box.AddView(icon, new LinearLayout.LayoutParams(Dp(18), Dp(18)) { RightMargin = Dp(8) });
+            var label = Text(items[i].Label, 14, P.OnSurface, Medium); label.SetSingleLine(true);
+            box.AddView(label);
+            box.Click += (_, _) => { Apply(index); onChange(index); };
+            segments.Add((box, icon, label)); group.AddView(box, new LinearLayout.LayoutParams(0, -1, 1));
         }
         Apply(selected); select = Apply; return group;
     }

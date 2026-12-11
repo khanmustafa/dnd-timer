@@ -278,7 +278,7 @@ public sealed class ScheduleActivity : AppCompatActivity
         // Duration: text field, slider and quick picks stay in sync.
         var durationHeader = K.Row();
         durationHeader.AddView(SectionLabel("Lasts"), new LinearLayout.LayoutParams(0, -2, 1));
-        var durationInputLayout = new TextInputLayout(this) { Hint = "1h 30m" };
+        var durationInputLayout = new TextInputLayout(this) { Hint = "Duration" };
         var durationInput = new TextInputEditText(durationInputLayout.Context) { Text = DurationText.Format(model.DurationMinutes), InputType = InputTypes.ClassText, Gravity = GravityFlags.Center };
         durationInput.SetSingleLine(true); durationInputLayout.AddView(durationInput);
         durationHeader.AddView(durationInputLayout, new LinearLayout.LayoutParams(K.Dp(120), -2));
