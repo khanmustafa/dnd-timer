@@ -1,0 +1,69 @@
+name: End-to-end test
+
+on:
+  push:
+    branches: [main, quietmode-5.2]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Use the .NET 9 SDK
+        run: |
+          V=$(dotnet --list-sdks | grep '^9\.' | tail -n 1 | cut -d' ' -f1)
+          echo "{\"sdk\":{\"version\":\"$V\",\"rollForward\":\"latestFeature\"}}" > global.json
+
+      - name: Build emulator (x86_64) APK
+        run: |
+          dotnet workload install android
+          dotnet publish ./DndTimer.csproj -c Release -f net9.0-android -p:RuntimeIdentifier=android-x64 \
+            -p:AndroidSdkDirectory="$ANDROID_SDK_ROOT" -p:CheckEolWorkloads=false
+          cp "$(find bin/Release -name '*-Signed.apk' | head -n 1)" app-x64.apk
+          echo "AAPT=$(ls -d $ANDROID_SDK_ROOT/build-tools/*/aapt | tail -n 1)" >> "$GITHUB_ENV"
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run end-to-end test on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash ci/e2e.sh app-x64.apk e2e-out; echo $? > e2e-exit.txt
+
+      - name: Publish test report and screenshots
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p e2e-out && cd e2e-out && zip -q -r ../e2e-results.zip . && cd ..
+          TAG="e2e-${GITHUB_REF_NAME}-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" e2e-results.zip --target "$GITHUB_SHA" --prerelease \
+            --title "E2E test ${GITHUB_RUN_NUMBER} (${GITHUB_REF_NAME})" --notes "$(cat e2e-out/report.txt 2>/dev/null | tail -n 60)"
+
+      - name: Fail if tests failed
+        if: always()
+        run: test "$(cat e2e-exit.txt 2>/dev/null)" = "0"

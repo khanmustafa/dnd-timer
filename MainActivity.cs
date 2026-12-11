@@ -65,7 +65,7 @@ public sealed class MainActivity : AppCompatActivity
 
         // Dial with centred readout; fills the remaining height so nothing scrolls.
         var dialFrame = new FrameLayout(this);
-        _dial = new QuietDial(this) { MaxSizePx = K.Dp(330) };
+        _dial = new QuietDial(this) { MaxSizePx = K.Dp(330), ContentDescription = "Duration dial" };
         _dial.SetStroke(K.Dp(14));
         dialFrame.AddView(_dial, new FrameLayout.LayoutParams(-1, -1) { Gravity = GravityFlags.Center });
         var center = K.Column(); center.SetGravity(GravityFlags.Center); center.Clickable = true; center.Focusable = true;
