@@ -22,12 +22,18 @@ public static class DndScheduler
     const string PreviousNotificationMutedKey = "previous_notification_muted";
     const string ActiveModeKey = "active_mode";
     const string ActiveTitleKey = "active_title";
+    const string SessionStartKey = "session_start_unix_ms";
     const int AlarmRequestCode = 2401;
     const int CancelRequestCode = 2402;
     internal const int NotificationId = 2403;
     const string NotificationChannelId = "active_dnd_timer";
 
-    public static bool Start(Context context, int minutes, string? title = null, QuietMode mode = QuietMode.DoNotDisturb)
+    /// <param name="scheduledStartUnixMs">
+    /// For schedules: the exact planned start. The session then ends at start + duration even if
+    /// Android delivered the alarm a little late, so the off time always matches the schedule.
+    /// </param>
+    public static bool Start(Context context, int minutes, string? title = null, QuietMode mode = QuietMode.DoNotDisturb,
+        long scheduledStartUnixMs = 0)
     {
         var manager = (NotificationManager)context.GetSystemService(Context.NotificationService)!;
         if (!manager.IsNotificationPolicyAccessGranted)
@@ -38,7 +44,14 @@ public static class DndScheduler
         var preferences = context.GetSharedPreferences(PreferencesName, FileCreationMode.Private)!;
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var previousEnd = preferences.GetLong(EndTimeKey, 0);
-        var requestedEnd = DateTimeOffset.UtcNow.AddMinutes(minutes).ToUnixTimeMilliseconds();
+        var requestedEnd = scheduledStartUnixMs > 0
+            ? scheduledStartUnixMs + minutes * 60_000L
+            : now + minutes * 60_000L;
+        if (requestedEnd <= now)
+        {
+            Android.Util.Log.Warn("DndTimer", "Session skipped because its end time has already passed.");
+            return false;
+        }
         var alreadyActive = previousEnd > now;
         var previousMode = (QuietMode)preferences.GetInt(ActiveModeKey, (int)QuietMode.DoNotDisturb);
         if (alreadyActive && previousMode != mode)
@@ -59,6 +72,7 @@ public static class DndScheduler
             editor.PutInt(PreviousRingerModeKey, (int)audio.RingerMode);
             editor.PutBoolean(PreviousRingMutedKey, audio.IsStreamMute(AudioStream.Ring));
             editor.PutBoolean(PreviousNotificationMutedKey, audio.IsStreamMute(AudioStream.Notification));
+            editor.PutLong(SessionStartKey, now);
         }
         editor.PutInt(ActiveModeKey, (int)mode);
         var effectiveEnd = Math.Max(previousEnd, requestedEnd);
@@ -108,7 +122,7 @@ public static class DndScheduler
 
         preferences.Edit()!.Remove(EndTimeKey)!.Remove(PreviousFilterKey)!.Remove(PreviousRingerModeKey)!
             .Remove(PreviousRingMutedKey)!.Remove(PreviousNotificationMutedKey)!
-            .Remove(ActiveModeKey)!.Remove(ActiveTitleKey)!.Apply();
+            .Remove(ActiveModeKey)!.Remove(ActiveTitleKey)!.Remove(SessionStartKey)!.Apply();
     }
 
     public static long GetRemainingMilliseconds(Context context)
@@ -118,12 +132,35 @@ public static class DndScheduler
         return Math.Max(0, end - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
     }
 
+    /// <summary>True only while this app has a saved quiet session (active or awaiting restore).</summary>
+    public static bool HasSession(Context context) =>
+        context.GetSharedPreferences(PreferencesName, FileCreationMode.Private)!.Contains(EndTimeKey);
+
+    public static long GetEndUnixMilliseconds(Context context) =>
+        context.GetSharedPreferences(PreferencesName, FileCreationMode.Private)!.GetLong(EndTimeKey, 0);
+
+    /// <summary>Total length of the running session, used to draw the progress ring.</summary>
+    public static long GetSessionLengthMilliseconds(Context context)
+    {
+        var preferences = context.GetSharedPreferences(PreferencesName, FileCreationMode.Private)!;
+        var end = preferences.GetLong(EndTimeKey, 0);
+        var start = preferences.GetLong(SessionStartKey, 0);
+        return start > 0 && end > start ? end - start : GetRemainingMilliseconds(context);
+    }
+
+    public static string GetActiveTitle(Context context) =>
+        context.GetSharedPreferences(PreferencesName, FileCreationMode.Private)!
+            .GetString(ActiveTitleKey, "Quiet time") ?? "Quiet time";
+
     public static QuietMode GetActiveMode(Context context) => (QuietMode)context
         .GetSharedPreferences(PreferencesName, FileCreationMode.Private)!
         .GetInt(ActiveModeKey, (int)QuietMode.DoNotDisturb);
 
     public static void ResumeAfterBoot(Context context)
     {
+        // Boot and clock-change broadcasts arrive even when no session exists. Restoring then would
+        // overwrite a DND or vibrate mode that the user set by hand, so only act on our own session.
+        if (!HasSession(context)) return;
         var remaining = GetRemainingMilliseconds(context);
         if (remaining <= 0) Cancel(context, restoreDnd: true);
         else
@@ -297,6 +334,8 @@ public sealed class BootReceiver : BroadcastReceiver
     {
         if (context is not null)
         {
+            // .NET caches the local time zone; refresh it so DateTime.Now matches the phone clock.
+            TimeZoneInfo.ClearCachedData();
             DndScheduler.ResumeAfterBoot(context);
             ScheduleManager.RescheduleAll(context);
         }

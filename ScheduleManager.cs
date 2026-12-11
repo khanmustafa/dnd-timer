@@ -28,6 +28,8 @@ public static class ScheduleManager
     const string NextIdKey = "next_id";
     const string ExpectedTriggerKey = "expected_trigger_ms";
     const int RequestCodeBase = 5000;
+    // Deliveries up to this much early are treated as on time.
+    internal const long EarlyToleranceMs = 1000;
 
     public static List<DndSchedule> Load(Context context)
     {
@@ -90,6 +92,27 @@ public static class ScheduleManager
             alarmManager.SetAndAllowWhileIdle(AlarmType.RtcWakeup, triggerAt, pendingIntent);
     }
 
+    /// <summary>
+    /// Re-arms a schedule with AlarmManager.setAlarmClock. Many phones (Xiaomi, Realme, OPPO,
+    /// OnePlus, Vivo and others) "align" ordinary exact alarms and can deliver them a few minutes
+    /// early; alarm-clock alarms are exempt, so this fires at the exact planned time. It is used only
+    /// after an early delivery, so the alarm icon is not shown in the status bar the rest of the day.
+    /// </summary>
+    public static void ArmPrecise(Context context, DndSchedule schedule, long triggerAt)
+    {
+        var alarmManager = (AlarmManager)context.GetSystemService(Context.AlarmService)!;
+        var pendingIntent = CreatePendingIntent(context, schedule.Id, triggerAt);
+        if (Build.VERSION.SdkInt < BuildVersionCodes.S || alarmManager.CanScheduleExactAlarms())
+        {
+            var showIntent = PendingIntent.GetActivity(context, RequestCodeBase + schedule.Id,
+                new Intent(context, typeof(ScheduleActivity)),
+                PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable)!;
+            alarmManager.SetAlarmClock(new AlarmManager.AlarmClockInfo(triggerAt, showIntent), pendingIntent);
+        }
+        else
+            alarmManager.SetAndAllowWhileIdle(AlarmType.RtcWakeup, triggerAt, pendingIntent);
+    }
+
     public static DndSchedule? Find(Context context, int id) => Load(context).FirstOrDefault(x => x.Id == id);
 
     public static DateTime GetNextOccurrence(DndSchedule schedule)
@@ -145,18 +168,35 @@ public static class ScheduleManager
             PendingIntentFlags.UpdateCurrent | PendingIntentFlags.Immutable)!;
     }
 
-    internal static bool IsDue(Intent? intent, DndSchedule schedule)
+    /// <summary>
+    /// The planned start time (Unix ms) this delivery belongs to, or 0 if it is not for today
+    /// (only possible for alarms created by app versions before 5.1).
+    /// </summary>
+    internal static long GetExpectedTrigger(Intent? intent, DndSchedule schedule)
     {
-        var now = DateTimeOffset.Now;
         var expectedTrigger = intent?.GetLongExtra(ExpectedTriggerKey, 0) ?? 0;
-        if (expectedTrigger > 0)
-            return now.ToUnixTimeMilliseconds() >= expectedTrigger;
+        if (expectedTrigger > 0) return expectedTrigger;
 
-        // Compatibility guard for an alarm created by an older app version.
+        var now = DateTime.Now;
         var daysMask = schedule.DaysMask == 0 ? DndSchedule.EveryDay : schedule.DaysMask;
-        var daySelected = (daysMask & (1 << (int)now.DayOfWeek)) != 0;
+        if ((daysMask & (1 << (int)now.DayOfWeek)) == 0) return 0;
         var scheduledToday = now.Date.AddHours(schedule.Hour).AddMinutes(schedule.Minute);
-        return daySelected && now.LocalDateTime >= scheduledToday;
+        return now >= scheduledToday ? new DateTimeOffset(scheduledToday).ToUnixTimeMilliseconds() : 0;
+    }
+
+    /// <summary>The start time of the schedule's window that contains now, if one is running.</summary>
+    public static DateTime? GetRunningWindowStart(DndSchedule schedule)
+    {
+        var now = DateTime.Now;
+        var daysMask = schedule.DaysMask == 0 ? DndSchedule.EveryDay : schedule.DaysMask;
+        for (var daysBack = 0; daysBack <= 1; daysBack++)
+        {
+            var date = now.Date.AddDays(-daysBack);
+            if ((daysMask & (1 << (int)date.DayOfWeek)) == 0) continue;
+            var start = date.AddHours(schedule.Hour).AddMinutes(schedule.Minute);
+            if (now >= start && now < start.AddMinutes(schedule.DurationMinutes)) return start;
+        }
+        return null;
     }
 }
 
@@ -168,11 +208,22 @@ public sealed class ScheduleTriggerReceiver : BroadcastReceiver
         if (context is null) return;
         var schedule = ScheduleManager.Find(context, intent?.GetIntExtra("schedule_id", 0) ?? 0);
         if (schedule is null || !schedule.Enabled) return;
+        TimeZoneInfo.ClearCachedData();
+        var expectedTrigger = ScheduleManager.GetExpectedTrigger(intent, schedule);
+        var msEarly = expectedTrigger - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        if (expectedTrigger > 0 && msEarly > ScheduleManager.EarlyToleranceMs)
+        {
+            // Delivered early by the system's alarm batching. Do not start yet: re-arm a
+            // precise alarm-clock alarm for the planned moment instead.
+            Log.Warn("DndTimer", $"Schedule '{schedule.Title}' delivered {msEarly / 1000}s early; re-arming precisely.");
+            ScheduleManager.ArmPrecise(context, schedule, expectedTrigger);
+            return;
+        }
         try
         {
-            if (!ScheduleManager.IsDue(intent, schedule))
+            if (expectedTrigger == 0)
             {
-                Log.Warn("DndTimer", $"Early schedule delivery rejected for '{schedule.Title}' at {DateTimeOffset.Now:O}.");
+                Log.Warn("DndTimer", $"Stale delivery ignored for '{schedule.Title}' at {DateTimeOffset.Now:O}.");
                 return;
             }
             if (!ScheduleManager.IsBackgroundReady(context))
@@ -180,7 +231,7 @@ public sealed class ScheduleTriggerReceiver : BroadcastReceiver
                 Log.Warn("DndTimer", $"Schedule '{schedule.Title}' skipped because background setup is incomplete.");
                 return;
             }
-            if (!DndScheduler.Start(context, schedule.DurationMinutes, schedule.Title, schedule.Mode))
+            if (!DndScheduler.Start(context, schedule.DurationMinutes, schedule.Title, schedule.Mode, expectedTrigger))
                 Log.Warn("DndTimer", $"Schedule '{schedule.Title}' could not activate {schedule.Mode}.");
         }
         catch (Exception exception)

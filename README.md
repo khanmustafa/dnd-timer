@@ -4,7 +4,7 @@ A compact native **.NET for Android** app for timed and scheduled quiet sessions
 
 The launcher icon combines a quiet crescent moon with a small clock detail to represent timed silence.
 
-Current version: **5.0**
+Current version: **5.2**
 
 ## Features
 
@@ -18,6 +18,9 @@ Current version: **5.0**
 - Background-readiness checklist for DND, notification, and exact-alarm access
 - Schedules remain paused until all required background permissions are ready
 - Automatic schedule recovery after reboot, app update, clock change, or time-zone change
+- On-time schedule starts: if the phone delivers an alarm early (common on Xiaomi, Realme, OPPO, OnePlus and Vivo), QuietMode waits and re-arms a precise alarm-clock alarm for the exact minute
+- Scheduled sessions always end at start + duration, even if Android delivered the start slightly late
+- Progress-ring countdown, duration slider with quick picks, and a next-schedule shortcut on the Timer screen
 - Live countdown in the app and notification panel
 - Stop action directly in the active-mode notification
 - Automatic restoration when the countdown expires
@@ -112,6 +115,7 @@ On Android 15 and newer, third-party apps no longer directly control the global 
 - `ScheduleManager.cs` — schedule persistence, daily alarm calculation, and background trigger receiver
 - `ScheduleActivity.cs` — Material 3 schedule list, readiness checklist, and bottom-sheet editor
 - `SupportManager.cs` — optional one-time Google Play support purchase
+- `ProgressRing.cs` — circular countdown ring used on the Timer screen
 - `ThemeManager.cs` — persisted light and dark appearance preference
 - `Resources/values/styles.xml` — Material 3 application theme
 - `Resources/mipmap-*` — density-specific launcher icons

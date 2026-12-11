@@ -3,6 +3,7 @@ using Android.Content;
 using Android.Content.PM;
 using Android.Content.Res;
 using Android.Graphics;
+using Android.Graphics.Drawables;
 using Android.OS;
 using Android.Provider;
 using Android.Text;
@@ -26,12 +27,16 @@ public sealed class ScheduleActivity : AppCompatActivity
     Color OnSurface => _darkTheme ? Color.Rgb(242, 239, 247) : Color.Rgb(31, 31, 38);
     Color OnSurfaceVariant => _darkTheme ? Color.Rgb(195, 190, 202) : Color.Rgb(101, 99, 112);
     Color Primary => _darkTheme ? Color.Rgb(207, 189, 255) : Color.Rgb(92, 75, 168);
+    Color OnPrimary => _darkTheme ? Color.Rgb(35, 29, 48) : Color.White;
+    Color Outline => _darkTheme ? Color.Rgb(73, 69, 79) : Color.Rgb(231, 228, 238);
+    Color SuccessContainer => _darkTheme ? Color.Rgb(28, 66, 52) : Color.Rgb(221, 245, 235);
     Color PrimaryContainer => _darkTheme ? Color.Rgb(58, 49, 80) : Color.Rgb(235, 229, 255);
     Color Success => _darkTheme ? Color.Rgb(143, 220, 185) : Color.Rgb(36, 122, 82);
     Color Warning => _darkTheme ? Color.Rgb(255, 184, 108) : Color.Rgb(139, 80, 0);
     LinearLayout _list = null!, _readinessItems = null!;
     TextView _count = null!, _readinessTitle = null!;
     MaterialButton _fixSetup = null!, _addButton = null!;
+    MaterialCardView _readinessCard = null!;
     float _density;
     int Dp(int value) => (int)(value * _density);
 
@@ -61,14 +66,14 @@ public sealed class ScheduleActivity : AppCompatActivity
         nav.AddView(timerTab, new LinearLayout.LayoutParams(0, Dp(50), 1)); nav.AddView(schedulesTab, new LinearLayout.LayoutParams(0, Dp(50), 1)); navCard.AddView(nav);
         root.AddView(navCard, new LinearLayout.LayoutParams(-1, Dp(62)) { TopMargin = Dp(16) });
 
-        var readinessCard = Card(PrimaryContainer);
+        var readinessCard = Card(PrimaryContainer); _readinessCard = readinessCard;
         var readinessContent = Column(); readinessContent.SetPadding(Dp(16), Dp(15), Dp(16), Dp(12));
         _readinessTitle = Text("Background setup", 16, Primary, true); readinessContent.AddView(_readinessTitle);
         _readinessItems = Column(); readinessContent.AddView(_readinessItems);
-        _fixSetup = new MaterialButton(this) { Text = "Fix setup" };
-        _fixSetup.SetTextColor(Primary); _fixSetup.BackgroundTintList = ColorStateList.ValueOf(Color.Transparent);
-        _fixSetup.Click += (_, _) => FixNextMissingPermission(); readinessContent.AddView(_fixSetup, new LinearLayout.LayoutParams(-2, Dp(48)));
-        readinessCard.AddView(readinessContent); root.AddView(readinessCard, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(20) });
+        _fixSetup = new MaterialButton(this) { Text = "Fix setup", CornerRadius = Dp(18), InsetTop = 0, InsetBottom = 0 };
+        _fixSetup.SetTextColor(OnPrimary); _fixSetup.BackgroundTintList = ColorStateList.ValueOf(Primary);
+        _fixSetup.Click += (_, _) => FixNextMissingPermission(); readinessContent.AddView(_fixSetup, new LinearLayout.LayoutParams(-2, Dp(42)) { TopMargin = Dp(10) });
+        readinessCard.AddView(readinessContent); root.AddView(readinessCard, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(14) });
 
         var section = Row(); section.AddView(Text("Your schedules", 18, OnSurface, true), new LinearLayout.LayoutParams(0, -2, 1));
         var sectionCount = Text("Tap a schedule to edit", 12, OnSurfaceVariant); section.AddView(sectionCount);
@@ -98,8 +103,10 @@ public sealed class ScheduleActivity : AppCompatActivity
         AddReadiness("Notifications allowed", ScheduleManager.HasNotificationAccess(this));
         AddReadiness("Exact alarms allowed", ScheduleManager.HasExactAlarmAccess(this));
         var ready = ScheduleManager.IsBackgroundReady(this);
-        _readinessTitle.Text = ready ? "Ready for automatic schedules" : "Background setup required";
+        _readinessTitle.Text = ready ? "✓  Ready for automatic schedules" : "Background setup required";
         _readinessTitle.SetTextColor(ready ? Success : Primary);
+        _readinessItems.Visibility = ready ? ViewStates.Gone : ViewStates.Visible;
+        _readinessCard.SetCardBackgroundColor(ready ? SuccessContainer : PrimaryContainer);
         _fixSetup.Visibility = ready ? ViewStates.Gone : ViewStates.Visible;
     }
 
@@ -133,20 +140,40 @@ public sealed class ScheduleActivity : AppCompatActivity
         _count.Text = $"{items.Count} of 10 schedules"; _addButton.Enabled = items.Count < 10;
         if (items.Count == 0)
         {
-            var empty = Text("No schedules yet\nCreate a quiet-time routine for the days you choose.", 15, OnSurfaceVariant);
-            empty.Gravity = GravityFlags.Center; empty.SetPadding(0, Dp(40), 0, Dp(30)); _list.AddView(empty); return;
+            var empty = Column(); empty.SetGravity(GravityFlags.CenterHorizontal); empty.SetPadding(Dp(16), Dp(36), Dp(16), Dp(28));
+            var moon = Text("☾", 34, Primary, true); moon.Gravity = GravityFlags.Center; moon.Background = Rounded(PrimaryContainer, 36);
+            empty.AddView(moon, new LinearLayout.LayoutParams(Dp(72), Dp(72)));
+            var emptyTitle = Text("No schedules yet", 17, OnSurface, true); emptyTitle.Gravity = GravityFlags.Center;
+            empty.AddView(emptyTitle, new LinearLayout.LayoutParams(-2, -2) { TopMargin = Dp(14) });
+            var emptyBody = Text("Create a quiet-time routine for nights, meetings or focus hours.", 13, OnSurfaceVariant); emptyBody.Gravity = GravityFlags.Center;
+            empty.AddView(emptyBody, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(4) });
+            _list.AddView(empty); return;
         }
         foreach (var item in items) _list.AddView(BuildScheduleCard(item), new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(10) });
     }
 
     View BuildScheduleCard(DndSchedule item)
     {
+        var runningSince = item.Enabled && DndScheduler.GetRemainingMilliseconds(this) > 0 ? ScheduleManager.GetRunningWindowStart(item) : null;
         var card = Card(SurfaceContainer); card.Clickable = true; card.Focusable = true; card.Click += (_, _) => ShowEditor(item);
-        var content = Column(); content.SetPadding(Dp(16), Dp(15), Dp(12), Dp(13));
-        var top = Row(); var details = Column(); details.AddView(Text(item.Title, 18, OnSurface, true));
-        var time = DateTime.Today.AddHours(item.Hour).AddMinutes(item.Minute).ToString("h:mm tt"); details.AddView(Text(time, 22, OnSurface, true));
-        details.AddView(Text($"{FormatMode(item.Mode)} · {FormatDuration(item.DurationMinutes)} · {FormatDays(item.DaysMask)}", 13, OnSurfaceVariant)); top.AddView(details, new LinearLayout.LayoutParams(0, -2, 1));
+        if (runningSince is not null) { card.StrokeWidth = Dp(2); card.SetStrokeColor(ColorStateList.ValueOf(Success)); }
+        var content = Column(); content.SetPadding(Dp(16), Dp(14), Dp(12), Dp(14));
+        content.Alpha = item.Enabled ? 1f : .6f;
+
+        var top = Row(); var details = Column();
+        var titleRow = Row();
+        titleRow.AddView(Text(item.Title, 16, OnSurface, true), new LinearLayout.LayoutParams(-2, -2) { RightMargin = Dp(8) });
+        var modeChip = Text(item.Mode == QuietMode.Silent ? "📳 Silent" : "🌙 DND", 11, Primary, true);
+        modeChip.SetPadding(Dp(8), Dp(2), Dp(8), Dp(2)); modeChip.Background = Rounded(PrimaryContainer, 10);
+        titleRow.AddView(modeChip); details.AddView(titleRow);
+        var start = DateTime.Today.AddHours(item.Hour).AddMinutes(item.Minute); var end = start.AddMinutes(item.DurationMinutes);
+        var range = Text($"{start:h:mm tt}  →  {end:h:mm tt}{(end.Date > start.Date ? " +1" : "")}", 22, OnSurface, true);
+        details.AddView(range, new LinearLayout.LayoutParams(-2, -2) { TopMargin = Dp(4) });
+        details.AddView(Text($"{FormatDuration(item.DurationMinutes)} · {FormatDays(item.DaysMask)}", 12, OnSurfaceVariant));
+        top.AddView(details, new LinearLayout.LayoutParams(0, -2, 1));
         var toggle = new Switch(this) { Checked = item.Enabled, ContentDescription = $"Enable {item.Title}" };
+        toggle.ThumbTintList = ColorStateList.ValueOf(item.Enabled ? Primary : OnSurfaceVariant);
+        toggle.TrackTintList = ColorStateList.ValueOf(item.Enabled ? PrimaryContainer : Outline);
         toggle.CheckedChange += (_, args) =>
         {
             if (args.IsChecked && !ScheduleManager.IsBackgroundReady(this))
@@ -156,9 +183,36 @@ public sealed class ScheduleActivity : AppCompatActivity
             item.Enabled = args.IsChecked; ScheduleManager.Save(this, item); Rebuild();
         };
         top.AddView(toggle); content.AddView(top);
-        var next = item.Enabled ? $"Next run: {FormatNextRun(ScheduleManager.GetNextOccurrence(item))}" : "Paused";
-        var nextLabel = Text($"◷  {next}", 12, item.Enabled ? Success : OnSurfaceVariant, true); nextLabel.SetPadding(0, Dp(12), 0, 0); content.AddView(nextLabel);
+
+        // Weekday dots: filled for days the schedule runs.
+        var daysRow = Row(); string[] letters = ["S", "M", "T", "W", "T", "F", "S"];
+        var mask = item.DaysMask == 0 ? DndSchedule.EveryDay : item.DaysMask;
+        for (var day = 0; day < 7; day++)
+        {
+            var on = (mask & (1 << day)) != 0;
+            var dot = Text(letters[day], 11, on ? OnPrimary : OnSurfaceVariant, true); dot.Gravity = GravityFlags.Center;
+            dot.Background = Rounded(on ? Primary : Surface, 13);
+            daysRow.AddView(dot, new LinearLayout.LayoutParams(Dp(26), Dp(26)) { RightMargin = Dp(5) });
+        }
+        content.AddView(daysRow, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(10) });
+
+        string status; Color statusColor;
+        if (runningSince is not null) { status = $"●  Active now · ends {runningSince.Value.AddMinutes(item.DurationMinutes):h:mm tt}"; statusColor = Success; }
+        else if (item.Enabled)
+        {
+            var next = ScheduleManager.GetNextOccurrence(item);
+            status = $"◷  Starts {FormatNextRun(next)} · {FormatIn(next - DateTime.Now)}"; statusColor = Success;
+        }
+        else { status = "Paused"; statusColor = OnSurfaceVariant; }
+        var nextLabel = Text(status, 12, statusColor, true); nextLabel.SetPadding(0, Dp(10), 0, 0); content.AddView(nextLabel);
         card.AddView(content); return card;
+    }
+
+    static string FormatIn(TimeSpan span)
+    {
+        if (span.TotalMinutes < 1) return "in under a minute";
+        var minutes = (int)Math.Ceiling(span.TotalMinutes);
+        return minutes < 60 ? $"in {minutes}m" : minutes % 60 == 0 ? $"in {minutes / 60}h" : $"in {minutes / 60}h {minutes % 60}m";
     }
 
     string FormatNextRun(DateTime next)
@@ -187,7 +241,7 @@ public sealed class ScheduleActivity : AppCompatActivity
         var model = existing is null ? new DndSchedule { Hour = DateTime.Now.Hour, Minute = DateTime.Now.Minute, DurationMinutes = 30 } : new DndSchedule
         { Id = existing.Id, Title = existing.Title, Hour = existing.Hour, Minute = existing.Minute, DurationMinutes = existing.DurationMinutes, Mode = existing.Mode, DaysMask = existing.DaysMask == 0 ? DndSchedule.EveryDay : existing.DaysMask, Enabled = existing.Enabled };
         var dialog = new BottomSheetDialog(this); var form = Column(); form.SetPadding(Dp(20), Dp(12), Dp(20), Dp(24)); form.SetBackgroundColor(Surface);
-        var handle = new Space(this); handle.SetBackgroundColor(Color.Rgb(121, 116, 126));
+        var handle = new View(this); handle.Background = Rounded(Color.Rgb(121, 116, 126), 2);
         var handleParams = new LinearLayout.LayoutParams(Dp(34), Dp(4)) { Gravity = GravityFlags.CenterHorizontal, BottomMargin = Dp(16) }; form.AddView(handle, handleParams);
         form.AddView(Text(existing is null ? "New schedule" : "Edit schedule", 25, OnSurface, true));
 
@@ -256,8 +310,30 @@ public sealed class ScheduleActivity : AppCompatActivity
         durationInput.FocusChange += (_, args) => { if (!args.HasFocus) durationInput.Text = DurationText.Format(duration.Progress + 1); };
         var durationExample = Text("1m–24h  ·  Example: 1h 30m", 11, OnSurfaceVariant);
         durationExample.Gravity = GravityFlags.Right; form.AddView(durationExample);
-        var offTimeRow = Row(); offTimeRow.SetPadding(Dp(14), Dp(11), Dp(14), Dp(11)); offTimeRow.SetBackgroundColor(SurfaceContainer);
-        offTimeRow.AddView(Text("Scheduled off time", 14, OnSurfaceVariant, true), new LinearLayout.LayoutParams(0, -2, 1));
+        duration.ProgressBackgroundTintList = ColorStateList.ValueOf(Outline);
+        form.AddView(duration, new LinearLayout.LayoutParams(-1, Dp(40)) { TopMargin = Dp(4) });
+        var chipsScroll = new HorizontalScrollView(this) { HorizontalScrollBarEnabled = false }; var chips = Row();
+        var durationChips = new List<(TextView Chip, int Minutes)>();
+        void RefreshDurationChips()
+        {
+            foreach (var (chip, minutes) in durationChips)
+            {
+                var selected = duration.Progress + 1 == minutes;
+                chip.Background = Rounded(selected ? Primary : PrimaryContainer, 17); chip.SetTextColor(selected ? OnPrimary : Primary);
+            }
+        }
+        foreach (var minutes in new[] { 30, 60, 120, 240, 480, 600 })
+        {
+            var chip = Text(DurationText.Format(minutes), 13, Primary, true); chip.Gravity = GravityFlags.Center;
+            chip.SetPadding(Dp(14), 0, Dp(14), 0); chip.Clickable = true; chip.Focusable = true;
+            chip.ContentDescription = $"Set duration to {DurationText.Format(minutes)}";
+            chip.Click += (_, _) => duration.Progress = minutes - 1;
+            durationChips.Add((chip, minutes)); chips.AddView(chip, new LinearLayout.LayoutParams(-2, Dp(34)) { RightMargin = Dp(8) });
+        }
+        chipsScroll.AddView(chips); form.AddView(chipsScroll, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(2) });
+        duration.ProgressChanged += (_, _) => RefreshDurationChips(); RefreshDurationChips();
+        var offTimeRow = Row(); offTimeRow.SetPadding(Dp(14), Dp(12), Dp(14), Dp(12)); offTimeRow.Background = Rounded(SuccessContainer, 16);
+        offTimeRow.AddView(Text("Sound returns at", 14, OnSurfaceVariant, true), new LinearLayout.LayoutParams(0, -2, 1));
         var offTime = Text("", 16, OnSurface, true); offTimeRow.AddView(offTime); form.AddView(offTimeRow, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(8) });
         void RefreshOffTime()
         {
@@ -282,7 +358,7 @@ public sealed class ScheduleActivity : AppCompatActivity
             {
                 var selected = (selectedDays & (1 << day)) != 0;
                 dayButtons[day].BackgroundTintList = ColorStateList.ValueOf(selected ? Primary : SurfaceContainer);
-                dayButtons[day].SetTextColor(selected ? Color.White : OnSurfaceVariant);
+                dayButtons[day].SetTextColor(selected ? OnPrimary : OnSurfaceVariant);
                 dayButtons[day].ContentDescription = $"{new DateTime(2023, 1, 1).AddDays(day):dddd}, {(selected ? "selected" : "not selected")}";
             }
         }
@@ -326,7 +402,7 @@ public sealed class ScheduleActivity : AppCompatActivity
         form.AddView(save, new LinearLayout.LayoutParams(-1, Dp(58)) { TopMargin = Dp(16) });
         if (existing is not null)
         {
-            var delete = new MaterialButton(this) { Text = "Delete schedule" }; delete.SetTextColor(Color.Rgb(179, 38, 30)); delete.BackgroundTintList = ColorStateList.ValueOf(Color.Transparent);
+            var delete = new MaterialButton(this) { Text = "Delete schedule" }; delete.SetTextColor(_darkTheme ? Color.Rgb(255, 180, 171) : Color.Rgb(179, 38, 30)); delete.BackgroundTintList = ColorStateList.ValueOf(Color.Transparent);
             delete.Click += (_, _) =>
             {
                 new AndroidX.AppCompat.App.AlertDialog.Builder(this)
@@ -352,7 +428,8 @@ public sealed class ScheduleActivity : AppCompatActivity
     LinearLayout Column() => new(this) { Orientation = Orientation.Vertical };
     TextView Text(string value, float size, Color color, bool bold = false) { var v = new TextView(this) { Text = value, TextSize = size }; v.SetTextColor(color); if (bold) v.SetTypeface(null, TypefaceStyle.Bold); return v; }
     MaterialCardView Card(Color color) { var card = new MaterialCardView(this) { Radius = Dp(20), CardElevation = 0 }; card.SetCardBackgroundColor(color); return card; }
-    MaterialButton FilledButton(string text) { var button = new MaterialButton(this) { Text = text, CornerRadius = Dp(18), InsetTop = 0, InsetBottom = 0 }; button.SetTextColor(Color.White); button.BackgroundTintList = ColorStateList.ValueOf(Primary); return button; }
-    MaterialButton NavButton(string text, bool selected) { var button = new MaterialButton(this) { Text = text, CornerRadius = Dp(22), InsetTop = 0, InsetBottom = 0, TextSize = 14 }; button.SetTypeface(null, TypefaceStyle.Bold); button.SetTextColor(selected ? (_darkTheme ? Color.Rgb(35, 29, 48) : Color.White) : OnSurfaceVariant); button.BackgroundTintList = ColorStateList.ValueOf(selected ? Primary : Color.Transparent); return button; }
+    MaterialButton FilledButton(string text) { var button = new MaterialButton(this) { Text = text, CornerRadius = Dp(18), InsetTop = 0, InsetBottom = 0 }; button.SetTextColor(OnPrimary); button.SetTypeface(null, TypefaceStyle.Bold); button.BackgroundTintList = ColorStateList.ValueOf(Primary); return button; }
+    GradientDrawable Rounded(Color color, int radius) { var drawable = new GradientDrawable(); drawable.SetColor(color); drawable.SetCornerRadius(Dp(radius)); return drawable; }
+    MaterialButton NavButton(string text, bool selected) { var button = new MaterialButton(this) { Text = text, CornerRadius = Dp(22), InsetTop = 0, InsetBottom = 0, TextSize = 14 }; button.SetTypeface(null, TypefaceStyle.Bold); button.SetTextColor(selected ? OnPrimary : OnSurfaceVariant); button.BackgroundTintList = ColorStateList.ValueOf(selected ? Primary : Color.Transparent); return button; }
     MaterialButton IconButton(string text) { var button = new MaterialButton(this) { Text = text, CornerRadius = Dp(24), InsetTop = 0, InsetBottom = 0 }; button.SetMinWidth(0); button.SetTextColor(OnSurface); button.BackgroundTintList = ColorStateList.ValueOf(Color.Transparent); return button; }
 }
