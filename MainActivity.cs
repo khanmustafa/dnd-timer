@@ -31,6 +31,8 @@ public sealed class MainActivity : AppCompatActivity
     SupportManager? _supportManager;
     readonly Handler _handler = new(Looper.MainLooper!);
     Action? _ticker;
+    SwipeNavigator? _swipe;
+    View? _root;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -116,6 +118,9 @@ public sealed class MainActivity : AppCompatActivity
 
         root.AddView(K.BottomNav(UiKit.NavTimer, id => { if (id == UiKit.NavSchedules) OpenSchedules(); }), new LinearLayout.LayoutParams(-1, -2));
         SetContentView(root);
+        _root = root;
+        // Swipe left anywhere (except on the dial while it can be dragged) to open Schedules.
+        _swipe = new SwipeNavigator(this, onSwipeLeft: () => OpenSchedules(slide: true), onSwipeRight: null);
 
         _dial.ValueChanged += _ => OnDurationChanged();
         OnDurationChanged();
@@ -124,11 +129,29 @@ public sealed class MainActivity : AppCompatActivity
         _ = _supportManager.InitializeAsync();
     }
 
-    void OpenSchedules()
+    void OpenSchedules(bool slide = false)
     {
         var intent = new Intent(this, typeof(ScheduleActivity));
-        intent.AddFlags(ActivityFlags.NoAnimation);
+        if (!slide) intent.AddFlags(ActivityFlags.NoAnimation);
         StartActivity(intent);
+        if (!slide) return;
+#pragma warning disable CA1422
+        OverridePendingTransition(Resource.Animation.slide_in_right, Resource.Animation.slide_out_left);
+#pragma warning restore CA1422
+    }
+
+    public override bool DispatchTouchEvent(MotionEvent? e)
+    {
+        if (e is not null && _swipe is not null && _swipe.Handle(e, _root))
+        {
+            // The swipe is used up here, so tell the views underneath their touch ended.
+            var cancel = MotionEvent.Obtain(e)!;
+            cancel.Action = MotionEventActions.Cancel;
+            base.DispatchTouchEvent(cancel);
+            cancel.Recycle();
+            return true;
+        }
+        return base.DispatchTouchEvent(e);
     }
 
     void OnDurationChanged()
@@ -168,10 +191,13 @@ public sealed class MainActivity : AppCompatActivity
 
     void RefreshNextSchedule()
     {
+        var pausedUntil = ScheduleManager.GetPausedUntil(this);
         var next = ScheduleManager.Load(this).Where(x => x.Enabled)
-            .Select(x => (Schedule: x, At: ScheduleManager.GetNextOccurrence(x)))
+            .Select(x => (Schedule: x, At: ScheduleManager.GetNextOccurrence(x, pausedUntil)))
             .OrderBy(x => x.At).FirstOrDefault();
-        _next.Text = next.Schedule is null ? "No schedules · Set one up" : $"Next: {next.Schedule.Title} · {FormatWhen(next.At)}";
+        if (next.Schedule is null) _next.Text = "No schedules · Set one up";
+        else if (pausedUntil is DateTime until) _next.Text = $"Schedules paused until {until:ddd d MMM}";
+        else _next.Text = $"Next: {next.Schedule.Title} · {FormatWhen(next.At)}";
     }
 
     static string FormatWhen(DateTime at)

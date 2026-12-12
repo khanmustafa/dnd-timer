@@ -27,6 +27,8 @@ public static class ScheduleManager
     const string SchedulesKey = "items";
     const string NextIdKey = "next_id";
     const string ExpectedTriggerKey = "expected_trigger_ms";
+    const string PausedUntilKey = "paused_until_ms";
+    public const int MaxPauseDays = 365;
     const int RequestCodeBase = 5000;
     // Deliveries up to this much early are treated as on time.
     internal const long EarlyToleranceMs = 1000;
@@ -80,9 +82,43 @@ public static class ScheduleManager
         }
     }
 
+    /// <summary>When all schedules are paused, the local time they start again; otherwise null.</summary>
+    public static DateTime? GetPausedUntil(Context context)
+    {
+        var pausedUntil = context.GetSharedPreferences(PreferencesName, FileCreationMode.Private)!.GetLong(PausedUntilKey, 0);
+        if (pausedUntil <= 0) return null;
+        var resumesAt = DateTimeOffset.FromUnixTimeMilliseconds(pausedUntil).LocalDateTime;
+        return resumesAt > DateTime.Now ? resumesAt : null;
+    }
+
+    public static bool IsPaused(Context context) => GetPausedUntil(context) is not null;
+
+    /// <summary>Pauses every schedule until the start of the given day, then they run again by themselves.</summary>
+    public static DateTime PauseUntil(Context context, DateTime resumeDay)
+    {
+        var resumesAt = resumeDay.Date;
+        var latest = DateTime.Today.AddDays(MaxPauseDays);
+        if (resumesAt > latest) resumesAt = latest;
+        if (resumesAt <= DateTime.Today) { ResumeNow(context); return DateTime.Now; }
+        context.GetSharedPreferences(PreferencesName, FileCreationMode.Private)!.Edit()!
+            .PutLong(PausedUntilKey, new DateTimeOffset(resumesAt).ToUnixTimeMilliseconds())!.Apply();
+        RescheduleAll(context);
+        return resumesAt;
+    }
+
+    public static void ResumeNow(Context context)
+    {
+        context.GetSharedPreferences(PreferencesName, FileCreationMode.Private)!.Edit()!.Remove(PausedUntilKey)!.Apply();
+        RescheduleAll(context);
+    }
+
+    /// <summary>The next start of a schedule, skipping any days while schedules are paused.</summary>
+    public static DateTime GetNextOccurrence(Context context, DndSchedule schedule) =>
+        GetNextOccurrence(schedule, GetPausedUntil(context));
+
     public static void ScheduleNext(Context context, DndSchedule schedule)
     {
-        var next = GetNextOccurrence(schedule);
+        var next = GetNextOccurrence(context, schedule);
         var triggerAt = new DateTimeOffset(next).ToUnixTimeMilliseconds();
         var alarmManager = (AlarmManager)context.GetSystemService(Context.AlarmService)!;
         var pendingIntent = CreatePendingIntent(context, schedule.Id, triggerAt);
@@ -115,22 +151,24 @@ public static class ScheduleManager
 
     public static DndSchedule? Find(Context context, int id) => Load(context).FirstOrDefault(x => x.Id == id);
 
-    public static DateTime GetNextOccurrence(DndSchedule schedule)
+    public static DateTime GetNextOccurrence(DndSchedule schedule, DateTime? pausedUntil = null)
     {
         var now = DateTime.Now;
+        var paused = pausedUntil is DateTime until && until > now;
+        var from = paused ? pausedUntil!.Value : now.AddSeconds(2);
         var daysMask = schedule.DaysMask == 0 ? DndSchedule.EveryDay : schedule.DaysMask;
         for (var daysAhead = 0; daysAhead <= 7; daysAhead++)
         {
-            var date = now.Date.AddDays(daysAhead);
+            var date = from.Date.AddDays(daysAhead);
             var dayBit = 1 << (int)date.DayOfWeek;
             if ((daysMask & dayBit) == 0) continue;
             var candidate = date.AddHours(schedule.Hour).AddMinutes(schedule.Minute);
-            if (candidate > now.AddSeconds(2)) return candidate;
+            if (paused ? candidate >= from : candidate > from) return candidate;
         }
 
         // At least one weekday is always selected by the editor. This fallback also
         // keeps malformed legacy data safe instead of silently dropping its alarm.
-        return now.Date.AddDays(1).AddHours(schedule.Hour).AddMinutes(schedule.Minute);
+        return from.Date.AddDays(1).AddHours(schedule.Hour).AddMinutes(schedule.Minute);
     }
 
     public static bool HasDndAccess(Context context) =>
@@ -224,6 +262,11 @@ public sealed class ScheduleTriggerReceiver : BroadcastReceiver
             if (expectedTrigger == 0)
             {
                 Log.Warn("DndTimer", $"Stale delivery ignored for '{schedule.Title}' at {DateTimeOffset.Now:O}.");
+                return;
+            }
+            if (ScheduleManager.IsPaused(context))
+            {
+                Log.Info("DndTimer", $"Schedule '{schedule.Title}' skipped because schedules are paused.");
                 return;
             }
             if (!ScheduleManager.IsBackgroundReady(context))

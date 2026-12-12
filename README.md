@@ -15,6 +15,7 @@ Current version: **5.3**
 - Do Not Disturb and Silent/Vibrate modes for timers and schedules
 - Up to 10 named schedules with selectable weekdays
 - Enable, disable, edit, or delete each schedule independently
+- Pause all schedules until a day picked on a calendar (up to a year ahead); they switch back on by themselves, or tap Resume now
 - Background-readiness checklist for DND, notification, and exact-alarm access
 - Schedules remain paused until all required background permissions are ready
 - Automatic schedule recovery after reboot, app update, clock change, or time-zone change
@@ -30,6 +31,7 @@ Current version: **5.3**
 - Native C# implementation using the official Android Material Components binding
 - Material 3 scrolling bottom-sheet schedule editor with wheel-based start-time selection and direct duration entry
 - Timer/Schedules capsule navigation at the top of both screens
+- Swipe left on the Timer to open Schedules, and swipe right on Schedules to go back (swipes on the dial while it can be dragged, and on switches, are left alone)
 - Persistent light and dark appearance options
 - Optional one-time Google Play support purchase; every feature remains available without payment
 - Smaller ARM64 release APK optimized for modern Android phones

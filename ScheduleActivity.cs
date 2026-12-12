@@ -11,6 +11,7 @@ using Android.Widget;
 using AndroidX.AppCompat.App;
 using Google.Android.Material.BottomSheet;
 using Google.Android.Material.Card;
+using Google.Android.Material.DatePicker;
 using Google.Android.Material.FloatingActionButton;
 using Google.Android.Material.MaterialSwitch;
 using Google.Android.Material.TextField;
@@ -28,6 +29,11 @@ public sealed class ScheduleActivity : AppCompatActivity
     readonly Handler _handler = new(Looper.MainLooper!);
     Action? _ticker;
     string _lastState = "";
+    LinearLayout _pauseCard = null!;
+    TextView _pauseTitle = null!, _pauseDetail = null!;
+    Android.Widget.Button _pauseButton = null!, _resumeButton = null!;
+    SwipeNavigator? _swipe;
+    View? _root;
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
@@ -58,6 +64,25 @@ public sealed class ScheduleActivity : AppCompatActivity
         _setupBanner.AddView(fix, new LinearLayout.LayoutParams(-2, K.Dp(44)) { TopMargin = K.Dp(12) });
         content.AddView(_setupBanner, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = K.Dp(12) });
 
+        // Pause every schedule until a day picked on a calendar.
+        _pauseCard = K.Column(); _pauseCard.SetPadding(K.Dp(20), K.Dp(16), K.Dp(20), K.Dp(16));
+        _pauseTitle = K.Text("", 16, P.OnSurface, UiKit.Medium); _pauseCard.AddView(_pauseTitle);
+        _pauseDetail = K.Text("", 14, P.OnSurfaceVariant);
+        _pauseCard.AddView(_pauseDetail, new LinearLayout.LayoutParams(-1, -2) { TopMargin = K.Dp(4) });
+        var pauseActions = K.Row();
+        _pauseButton = K.Tonal("Pause until…", Resource.Drawable.ic_schedule);
+        _pauseButton.Click += (_, _) => ShowPauseCalendar();
+        pauseActions.AddView(_pauseButton, new LinearLayout.LayoutParams(-2, K.Dp(44)));
+        _resumeButton = K.Filled("Resume now");
+        _resumeButton.Click += (_, _) =>
+        {
+            ScheduleManager.ResumeNow(this); Rebuild();
+            Toast.MakeText(this, "Schedules are running again", ToastLength.Short)?.Show();
+        };
+        pauseActions.AddView(_resumeButton, new LinearLayout.LayoutParams(-2, K.Dp(44)) { LeftMargin = K.Dp(8) });
+        _pauseCard.AddView(pauseActions, new LinearLayout.LayoutParams(-1, -2) { TopMargin = K.Dp(12) });
+        content.AddView(_pauseCard, new LinearLayout.LayoutParams(-1, -2) { BottomMargin = K.Dp(12) });
+
         _list = K.Column(); content.AddView(_list);
         scroll.AddView(content); body.AddView(scroll, new FrameLayout.LayoutParams(-1, -1));
 
@@ -77,6 +102,9 @@ public sealed class ScheduleActivity : AppCompatActivity
 
         root.AddView(K.BottomNav(UiKit.NavSchedules, id => { if (id == UiKit.NavTimer) BackToTimer(); }), new LinearLayout.LayoutParams(-1, -2));
         SetContentView(root);
+        _root = root;
+        // Swipe right anywhere (except on a switch) to go back to the Timer.
+        _swipe = new SwipeNavigator(this, onSwipeLeft: null, onSwipeRight: () => BackToTimer(slide: true));
         // Keep "starts in…" and "On now" current while the screen is open.
         _ticker = () => { RefreshIfChanged(); _handler.PostDelayed(_ticker!, 5000); };
     }
@@ -90,12 +118,97 @@ public sealed class ScheduleActivity : AppCompatActivity
 
     protected override void OnPause() { _handler.RemoveCallbacks(_ticker!); base.OnPause(); }
 
-    void BackToTimer()
+    void BackToTimer(bool slide = false)
     {
         Finish();
 #pragma warning disable CA1422
-        OverridePendingTransition(0, 0);
+        if (slide) OverridePendingTransition(Resource.Animation.slide_in_left, Resource.Animation.slide_out_right);
+        else OverridePendingTransition(0, 0);
 #pragma warning restore CA1422
+    }
+
+    public override bool DispatchTouchEvent(MotionEvent? e)
+    {
+        if (e is not null && _swipe is not null && _swipe.Handle(e, _root))
+        {
+            // The swipe is used up here, so tell the views underneath their touch ended.
+            var cancel = MotionEvent.Obtain(e)!;
+            cancel.Action = MotionEventActions.Cancel;
+            base.DispatchTouchEvent(cancel);
+            cancel.Recycle();
+            return true;
+        }
+        return base.DispatchTouchEvent(e);
+    }
+
+    void RefreshPause(int scheduleCount)
+    {
+        _pauseCard.Visibility = scheduleCount > 0 ? ViewStates.Visible : ViewStates.Gone;
+        var pausedUntil = ScheduleManager.GetPausedUntil(this);
+        if (pausedUntil is DateTime until)
+        {
+            _pauseCard.Background = K.Rounded(P.SecondaryContainer, 24);
+            _pauseTitle.Text = "Schedules paused"; _pauseTitle.SetTextColor(P.OnSecondaryContainer);
+            _pauseDetail.Text = $"No schedule runs until they start again {FormatResume(until)}.";
+            _pauseDetail.SetTextColor(P.OnSecondaryContainer);
+            _pauseButton.Text = "Change date";
+            _resumeButton.Visibility = ViewStates.Visible;
+        }
+        else
+        {
+            _pauseCard.Background = K.Rounded(P.SurfaceContainer, 24);
+            _pauseTitle.Text = "Pause schedules"; _pauseTitle.SetTextColor(P.OnSurface);
+            _pauseDetail.Text = "Take a break until a day you pick. Your schedules switch back on by themselves.";
+            _pauseDetail.SetTextColor(P.OnSurfaceVariant);
+            _pauseButton.Text = "Pause until…";
+            _resumeButton.Visibility = ViewStates.Gone;
+        }
+    }
+
+    void ShowPauseCalendar()
+    {
+        // The calendar works in UTC midnights; convert to and from local days.
+        static long ToPickerMs(DateTime day) => new DateTimeOffset(day.Year, day.Month, day.Day, 0, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds();
+        var first = DateTime.Today.AddDays(1);
+        var last = DateTime.Today.AddDays(ScheduleManager.MaxPauseDays);
+        var current = ScheduleManager.GetPausedUntil(this)?.Date ?? first;
+        var validators = new List<CalendarConstraints.IDateValidator>
+        {
+            DateValidatorPointForward.From(ToPickerMs(first)),
+            DateValidatorPointBackward.Before(ToPickerMs(last) + 1),
+        };
+        var constraints = new CalendarConstraints.Builder()
+            .SetStart(ToPickerMs(new DateTime(first.Year, first.Month, 1)))
+            .SetEnd(ToPickerMs(new DateTime(last.Year, last.Month, 1)))
+            .SetOpenAt(ToPickerMs(current))
+            .SetValidator(CompositeDateValidator.AllOf(validators))
+            .Build();
+        var picker = MaterialDatePicker.Builder.DatePicker()
+            .SetTitleText("Start schedules again on")
+            .SetSelection(Java.Lang.Long.ValueOf(ToPickerMs(current)))
+            .SetCalendarConstraints(constraints)
+            .SetPositiveButtonText("Pause")
+            .Build();
+        picker.AddOnPositiveButtonClickListener(new PickListener(selection =>
+        {
+            if (selection is not Java.Lang.Long ms) return;
+            var picked = DateTimeOffset.FromUnixTimeMilliseconds(ms.LongValue()).UtcDateTime.Date;
+            var resumesAt = ScheduleManager.PauseUntil(this, picked);
+            Rebuild();
+            Toast.MakeText(this, $"Schedules paused. They start again {FormatResume(resumesAt)}.", ToastLength.Long)?.Show();
+        }));
+        picker.Show(SupportFragmentManager, "pause_until");
+    }
+
+    sealed class PickListener(Action<Java.Lang.Object?> onPick) : Java.Lang.Object, IMaterialPickerOnPositiveButtonClickListener
+    {
+        public void OnPositiveButtonClick(Java.Lang.Object? selection) => onPick(selection);
+    }
+
+    static string FormatResume(DateTime resumesAt)
+    {
+        var when = resumesAt.Date == DateTime.Today.AddDays(1) ? $"tomorrow, {resumesAt:ddd d MMM}" : $"on {resumesAt:dddd, d MMM}";
+        return resumesAt.TimeOfDay == TimeSpan.Zero ? when : $"{when} at {resumesAt:h:mm tt}";
     }
 
     protected override void OnResume()
@@ -149,6 +262,7 @@ public sealed class ScheduleActivity : AppCompatActivity
         var items = ScheduleManager.Load(this).OrderBy(x => x.Hour).ThenBy(x => x.Minute).ToList();
         _count.Text = items.Count == 0 ? "Quiet time that runs by itself" : $"{items.Count(x => x.Enabled)} on · {items.Count} of 10";
         _fab.Visibility = items.Count < 10 ? ViewStates.Visible : ViewStates.Gone;
+        RefreshPause(items.Count);
         if (items.Count == 0)
         {
             var empty = K.Column(); empty.SetGravity(GravityFlags.CenterHorizontal); empty.SetPadding(K.Dp(24), K.Dp(64), K.Dp(24), K.Dp(24));
@@ -188,7 +302,7 @@ public sealed class ScheduleActivity : AppCompatActivity
         if (runningSince is not null) status = "On now";
         else if (item.Enabled)
         {
-            var next = ScheduleManager.GetNextOccurrence(item);
+            var next = ScheduleManager.GetNextOccurrence(this, item);
             status = $"Starts {FormatNextRun(next)} · {FormatIn(next - DateTime.Now)}";
         }
         if (status is not null)
@@ -217,12 +331,14 @@ public sealed class ScheduleActivity : AppCompatActivity
     {
         if (next.Date == DateTime.Today) return $"today {next:h:mm tt}";
         if (next.Date == DateTime.Today.AddDays(1)) return $"tomorrow {next:h:mm tt}";
-        return $"{next:dddd} {next:h:mm tt}";
+        if (next.Date < DateTime.Today.AddDays(7)) return $"{next:dddd} {next:h:mm tt}";
+        return $"{next:ddd d MMM} {next:h:mm tt}";
     }
 
     static string FormatIn(TimeSpan span)
     {
         if (span.TotalMinutes < 1) return "in under a minute";
+        if (span.TotalHours >= 48) return $"in {(int)Math.Round(span.TotalDays)} days";
         var minutes = (int)Math.Ceiling(span.TotalMinutes);
         return minutes < 60 ? $"in {minutes}m" : minutes % 60 == 0 ? $"in {minutes / 60}h" : $"in {minutes / 60}h {minutes % 60}m";
     }
