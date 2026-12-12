@@ -32,6 +32,11 @@ public sealed class ScheduleActivity : AppCompatActivity
     LinearLayout _list = null!, _readinessItems = null!;
     TextView _count = null!, _readinessTitle = null!;
     MaterialButton _fixSetup = null!, _addButton = null!;
+    MaterialCardView _pauseCard = null!;
+    TextView _pauseTitle = null!, _pauseDetail = null!;
+    MaterialButton _pauseButton = null!, _resumeButton = null!;
+    SwipeNavigator _swipe = null!;
+    View? _content;
     float _density;
     int Dp(int value) => (int)(value * _density);
 
@@ -70,6 +75,26 @@ public sealed class ScheduleActivity : AppCompatActivity
         _fixSetup.Click += (_, _) => FixNextMissingPermission(); readinessContent.AddView(_fixSetup, new LinearLayout.LayoutParams(-2, Dp(48)));
         readinessCard.AddView(readinessContent); root.AddView(readinessCard, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(20) });
 
+        _pauseCard = Card(SurfaceContainer);
+        var pauseContent = Column(); pauseContent.SetPadding(Dp(16), Dp(15), Dp(16), Dp(10));
+        _pauseTitle = Text("Pause schedules", 16, OnSurface, true); pauseContent.AddView(_pauseTitle);
+        _pauseDetail = Text("", 13, OnSurfaceVariant); _pauseDetail.SetPadding(0, Dp(4), 0, 0); pauseContent.AddView(_pauseDetail);
+        var pauseActions = Row();
+        _pauseButton = new MaterialButton(this) { Text = "Pause for days", CornerRadius = Dp(16), InsetTop = 0, InsetBottom = 0 };
+        _pauseButton.SetTextColor(Primary); _pauseButton.BackgroundTintList = ColorStateList.ValueOf(PrimaryContainer);
+        _pauseButton.Click += (_, _) => ShowPauseDialog();
+        pauseActions.AddView(_pauseButton, new LinearLayout.LayoutParams(-2, Dp(44)) { RightMargin = Dp(8) });
+        _resumeButton = new MaterialButton(this) { Text = "Resume now", CornerRadius = Dp(16), InsetTop = 0, InsetBottom = 0 };
+        _resumeButton.SetTextColor(Primary); _resumeButton.BackgroundTintList = ColorStateList.ValueOf(Color.Transparent);
+        _resumeButton.Click += (_, _) =>
+        {
+            ScheduleManager.ResumeNow(this); RefreshPause(); Rebuild();
+            Toast.MakeText(this, "Schedules are running again", ToastLength.Short)?.Show();
+        };
+        pauseActions.AddView(_resumeButton, new LinearLayout.LayoutParams(-2, Dp(44)));
+        pauseContent.AddView(pauseActions, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(10) });
+        _pauseCard.AddView(pauseContent); root.AddView(_pauseCard, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(12) });
+
         var section = Row(); section.AddView(Text("Your schedules", 18, OnSurface, true), new LinearLayout.LayoutParams(0, -2, 1));
         var sectionCount = Text("Tap a schedule to edit", 12, OnSurfaceVariant); section.AddView(sectionCount);
         root.AddView(section, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(24), BottomMargin = Dp(2) });
@@ -81,14 +106,127 @@ public sealed class ScheduleActivity : AppCompatActivity
             else ShowEditor(null);
         };
         root.AddView(_addButton, new LinearLayout.LayoutParams(-1, Dp(58)) { TopMargin = Dp(18) });
-        var scroll = new ScrollView(this) { FillViewport = true }; scroll.AddView(root); SetContentView(scroll);
+        var scroll = new ScrollView(this) { FillViewport = true }; scroll.AddView(root); SetContentView(scroll); _content = scroll;
+        // Swipe right anywhere on the Schedules screen to go back to the Timer.
+        _swipe = new SwipeNavigator(this, onSwipeLeft: null, onSwipeRight: Finish);
+    }
+
+    public override void Finish()
+    {
+        base.Finish();
+#pragma warning disable CA1422 // Still supported on Android 14+; keeps one code path for every version.
+        OverridePendingTransition(Resource.Animation.slide_in_left, Resource.Animation.slide_out_right);
+#pragma warning restore CA1422
+    }
+
+    public override bool DispatchTouchEvent(MotionEvent? e)
+    {
+        if (e is not null && _swipe is not null && _swipe.Handle(e, _content))
+        {
+            // The swipe closed this screen, so cancel the touch for whatever was under the finger.
+            var cancel = MotionEvent.Obtain(e)!;
+            cancel.Action = MotionEventActions.Cancel;
+            base.DispatchTouchEvent(cancel);
+            cancel.Recycle();
+            return true;
+        }
+        return base.DispatchTouchEvent(e);
     }
 
     protected override void OnResume()
     {
         base.OnResume();
         ScheduleManager.RescheduleAll(this);
-        RefreshReadiness(); Rebuild();
+        RefreshReadiness(); RefreshPause(); Rebuild();
+    }
+
+    void RefreshPause()
+    {
+        var resumesAt = ScheduleManager.GetPausedUntil(this);
+        if (resumesAt is null)
+        {
+            _pauseCard.SetCardBackgroundColor(SurfaceContainer);
+            _pauseTitle.Text = "Pause schedules"; _pauseTitle.SetTextColor(OnSurface);
+            _pauseDetail.Text = "Take a break for a few days. Your schedules switch back on by themselves.";
+            _pauseButton.Text = "Pause for days"; _pauseButton.ContentDescription = "Pause all schedules for a number of days";
+            _resumeButton.Visibility = ViewStates.Gone;
+            return;
+        }
+        _pauseCard.SetCardBackgroundColor(PrimaryContainer);
+        _pauseTitle.Text = "Schedules paused"; _pauseTitle.SetTextColor(Warning);
+        _pauseDetail.Text = $"No schedule runs until they start again {FormatResume(resumesAt.Value)}.";
+        _pauseButton.Text = "Change days"; _pauseButton.ContentDescription = "Change how many days schedules stay paused";
+        _resumeButton.Visibility = ViewStates.Visible;
+    }
+
+    static string FormatResume(DateTime resumesAt)
+    {
+        var day = resumesAt.Date;
+        var when = day == DateTime.Today.AddDays(1) ? $"tomorrow, {resumesAt:ddd d MMM}" : $"on {resumesAt:dddd, d MMM}";
+        return resumesAt.TimeOfDay == TimeSpan.Zero ? when : $"{when} at {resumesAt:h:mm tt}";
+    }
+
+    void ShowPauseDialog()
+    {
+        var current = ScheduleManager.GetPausedUntil(this);
+        var startDays = current is null ? 1 : Math.Clamp((int)(current.Value.Date - DateTime.Today).TotalDays, 1, ScheduleManager.MaxPauseDays);
+        var content = Column(); content.SetPadding(Dp(24), Dp(8), Dp(24), 0);
+        content.AddView(Text("How many days should your schedules stay off? Today counts as day 1.", 14, OnSurfaceVariant));
+
+        var daysLayout = new TextInputLayout(this) { Hint = "Number of days" };
+        var daysInput = new TextInputEditText(daysLayout.Context) { Text = startDays.ToString(), InputType = InputTypes.ClassNumber, Gravity = GravityFlags.Center, TextSize = 18 };
+        daysInput.SetSingleLine(true); daysInput.SetFilters([new InputFilterLengthFilter(3)]);
+        daysLayout.AddView(daysInput);
+
+        var quickRow = Row();
+        foreach (var (label, days) in new[] { ("1 day", 1), ("2 days", 2), ("3 days", 3), ("1 week", 7) })
+        {
+            var chip = new MaterialButton(this) { Text = label, CornerRadius = Dp(18), InsetTop = 0, InsetBottom = 0, TextSize = 13 };
+            chip.SetMinWidth(0); chip.SetPadding(Dp(4), 0, Dp(4), 0); chip.SetAllCaps(false);
+            chip.SetTextColor(Primary); chip.BackgroundTintList = ColorStateList.ValueOf(PrimaryContainer);
+            chip.ContentDescription = $"Pause for {label}";
+            chip.Click += (_, _) => { daysInput.Text = days.ToString(); daysInput.SetSelection(daysInput.Text?.Length ?? 0); };
+            quickRow.AddView(chip, new LinearLayout.LayoutParams(0, Dp(40), 1) { LeftMargin = Dp(3), RightMargin = Dp(3) });
+        }
+        content.AddView(quickRow, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(14) });
+        content.AddView(daysLayout, new LinearLayout.LayoutParams(-1, -2) { TopMargin = Dp(10) });
+        var preview = Text("", 14, Primary, true); preview.SetPadding(0, Dp(8), 0, Dp(4)); content.AddView(preview);
+
+        bool TryReadDays(out int days) =>
+            int.TryParse(daysInput.Text, out days) && days >= 1 && days <= ScheduleManager.MaxPauseDays;
+        void RefreshPreview()
+        {
+            if (TryReadDays(out var days))
+            {
+                daysLayout.Error = null;
+                preview.Text = $"Schedules start again {FormatResume(ScheduleManager.GetPauseEnd(days))}";
+            }
+            else
+            {
+                daysLayout.Error = string.IsNullOrWhiteSpace(daysInput.Text) ? null : $"Enter 1 to {ScheduleManager.MaxPauseDays} days";
+                preview.Text = "";
+            }
+        }
+        daysInput.TextChanged += (_, _) => RefreshPreview(); RefreshPreview();
+
+        var dialog = new AndroidX.AppCompat.App.AlertDialog.Builder(this)
+            .SetTitle(current is null ? "Pause all schedules" : "Change pause")
+            .SetView(content)
+            .SetNegativeButton("Cancel", (_, _) => { })
+            .SetPositiveButton("Pause", (_, _) => { })
+            .Create();
+        dialog.Show();
+        // Replace the default handler so the dialog stays open while the number is invalid.
+        dialog.GetButton((int)DialogButtonType.Positive)!.Click += (_, _) =>
+        {
+            if (!TryReadDays(out var days))
+            {
+                daysLayout.Error = $"Enter 1 to {ScheduleManager.MaxPauseDays} days"; daysInput.RequestFocus(); return;
+            }
+            var resumesAt = ScheduleManager.PauseForDays(this, days);
+            dialog.Dismiss(); RefreshPause(); Rebuild();
+            Toast.MakeText(this, $"Schedules paused. They start again {FormatResume(resumesAt)}.", ToastLength.Long)?.Show();
+        };
     }
 
     void RefreshReadiness()
@@ -156,7 +294,7 @@ public sealed class ScheduleActivity : AppCompatActivity
             item.Enabled = args.IsChecked; ScheduleManager.Save(this, item); Rebuild();
         };
         top.AddView(toggle); content.AddView(top);
-        var next = item.Enabled ? $"Next run: {FormatNextRun(ScheduleManager.GetNextOccurrence(item))}" : "Paused";
+        var next = item.Enabled ? $"Next run: {FormatNextRun(ScheduleManager.GetNextOccurrence(this, item))}" : "Off";
         var nextLabel = Text($"◷  {next}", 12, item.Enabled ? Success : OnSurfaceVariant, true); nextLabel.SetPadding(0, Dp(12), 0, 0); content.AddView(nextLabel);
         card.AddView(content); return card;
     }
@@ -165,7 +303,8 @@ public sealed class ScheduleActivity : AppCompatActivity
     {
         if (next.Date == DateTime.Today) return $"today at {next:h:mm tt}";
         if (next.Date == DateTime.Today.AddDays(1)) return $"tomorrow at {next:h:mm tt}";
-        return $"{next:dddd} at {next:h:mm tt}";
+        if (next.Date < DateTime.Today.AddDays(7)) return $"{next:dddd} at {next:h:mm tt}";
+        return $"{next:ddd d MMM} at {next:h:mm tt}";
     }
 
     static string FormatDays(int mask)

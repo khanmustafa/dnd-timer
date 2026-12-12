@@ -27,6 +27,8 @@ Current version: **5.0**
 - Native C# implementation using the official Android Material Components binding
 - Material 3 scrolling bottom-sheet schedule editor with wheel-based start-time selection and direct duration entry
 - Timer/Schedules capsule navigation at the top of both screens
+- Swipe left on the Timer screen to open Schedules, and swipe right to go back
+- Pause all schedules for a custom number of days; they resume automatically, or right away with Resume now
 - Persistent light and dark appearance options
 - Optional one-time Google Play support purchase; every feature remains available without payment
 - Smaller ARM64 release APK optimized for modern Android phones

@@ -33,6 +33,8 @@ public sealed class MainActivity : AppCompatActivity
     MaterialButton _startButton = null!, _stopButton = null!;
     MaterialButton _supportButton = null!;
     SupportManager? _supportManager;
+    SwipeNavigator _swipe = null!;
+    View? _content;
     readonly Handler _handler = new(Looper.MainLooper!);
     Action? _ticker;
     float _density;
@@ -77,7 +79,7 @@ public sealed class MainActivity : AppCompatActivity
 
         var nav = new LinearLayout(this) { Orientation = Orientation.Horizontal }; nav.SetPadding(Dp(6), Dp(6), Dp(6), Dp(6)); nav.Background = Rounded(CardColor, 28);
         var timerTab = NavButton("Timer", selected: true); timerTab.ContentDescription = "Timer, current screen";
-        var schedulesTab = NavButton("Schedules", selected: false); schedulesTab.ContentDescription = "Open schedules"; schedulesTab.Click += (_, _) => StartActivity(new Intent(this, typeof(ScheduleActivity)));
+        var schedulesTab = NavButton("Schedules", selected: false); schedulesTab.ContentDescription = "Open schedules"; schedulesTab.Click += (_, _) => OpenSchedules();
         nav.AddView(timerTab, new LinearLayout.LayoutParams(0, Dp(44), 1)); nav.AddView(schedulesTab, new LinearLayout.LayoutParams(0, Dp(44), 1));
         root.AddView(nav, new LinearLayout.LayoutParams(-1, Dp(56)) { TopMargin = Dp(10) });
 
@@ -204,7 +206,9 @@ public sealed class MainActivity : AppCompatActivity
             VerticalScrollBarEnabled = true,
             ScrollBarStyle = ScrollbarStyles.InsideInset
         };
-        scroll.AddView(root); SetContentView(scroll);
+        scroll.AddView(root); SetContentView(scroll); _content = scroll;
+        // Swipe left anywhere on the Timer screen to open Schedules.
+        _swipe = new SwipeNavigator(this, onSwipeLeft: OpenSchedules, onSwipeRight: null);
         var syncingDuration = false;
         slider.ProgressChanged += (_, args) =>
         {
@@ -253,6 +257,30 @@ public sealed class MainActivity : AppCompatActivity
         var button = new MaterialButton(this) { Text = text, CornerRadius = Dp(22), InsetTop = 0, InsetBottom = 0, TextSize = 14 };
         button.SetTypeface(null, TypefaceStyle.Bold); button.SetTextColor(selected ? (_darkTheme ? Color.Rgb(35, 29, 48) : Color.White) : MutedColor);
         button.BackgroundTintList = ColorStateList.ValueOf(selected ? PrimaryColor : Color.Transparent); return button;
+    }
+
+    void OpenSchedules()
+    {
+        var intent = new Intent(this, typeof(ScheduleActivity));
+        intent.AddFlags(ActivityFlags.ReorderToFront);
+        StartActivity(intent);
+#pragma warning disable CA1422 // Still supported on Android 14+; keeps one code path for every version.
+        OverridePendingTransition(Resource.Animation.slide_in_right, Resource.Animation.slide_out_left);
+#pragma warning restore CA1422
+    }
+
+    public override bool DispatchTouchEvent(MotionEvent? e)
+    {
+        if (e is not null && _swipe is not null && _swipe.Handle(e, _content))
+        {
+            // The swipe opened another screen, so cancel the touch for whatever was under the finger.
+            var cancel = MotionEvent.Obtain(e)!;
+            cancel.Action = MotionEventActions.Cancel;
+            base.DispatchTouchEvent(cancel);
+            cancel.Recycle();
+            return true;
+        }
+        return base.DispatchTouchEvent(e);
     }
 
     protected override void OnResume() { base.OnResume(); _handler.RemoveCallbacks(_ticker!); _handler.Post(_ticker!); }
