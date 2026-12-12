@@ -1,0 +1,30 @@
+name: Build test APK
+
+on:
+  push:
+    branches: [apk-build]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install the .NET Android workload
+        run: dotnet workload install android
+      - name: Install Android SDK packages
+        run: dotnet build DndTimer.csproj -t:InstallAndroidDependencies -f net9.0-android -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME" -p:AcceptAndroidSDKLicenses=True
+      - name: Build release APK
+        run: dotnet publish DndTimer.csproj -c Release -f net9.0-android -p:AndroidSdkDirectory="$ANDROID_HOME" -p:JavaSdkDirectory="$JAVA_HOME"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: QuietMode-test-apk
+          path: bin/Release/net9.0-android/android-arm64/*-Signed.apk
+          if-no-files-found: error
