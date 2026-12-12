@@ -17,6 +17,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Use the .NET 9 SDK for this build
+        run: dotnet new globaljson --force --sdk-version "$(dotnet --list-sdks | grep '^9\.' | tail -1 | cut -d' ' -f1)" && cat global.json && dotnet --version
       - name: Install the .NET Android workload
         run: dotnet workload install android
       - name: Install Android SDK packages
